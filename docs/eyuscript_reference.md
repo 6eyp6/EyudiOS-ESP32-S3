@@ -791,4 +791,4 @@ WEND
 ```
 
 ---
-*Crafted with passion by the Eyudio OS Core Engineering Team.* 🚀
+*Crafted with passion by the EyudiOS* 🚀
