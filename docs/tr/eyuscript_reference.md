@@ -793,4 +793,4 @@ WEND
 ```
 
 ---
-*Eyudio OS Geliştirici Ekibi tarafından sevgiyle hazırlanmıştır.* 🚀
+*EyudiOS tarafından sevgiyle hazırlanmıştır.* 🚀
