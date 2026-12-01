@@ -1,0 +1,82 @@
+# ============================================================
+# EyudiOS - EyuTime Dijital Siber Kronometre
+# Dosya: /apps/time.eyu
+# ============================================================
+
+CURSOR 0
+CLEAR 0x0810
+
+# Başlık ve Arayüz Çerçevesi
+SETCOLOR 0 220 255
+DRAWRECT 40 30 320 220
+DRAWRECT 42 32 316 216
+
+SETCOLOR 255 200 0
+SETCURSOR 12 4
+PRINTLN "=== EYUTIME KRONOMETRE ==="
+
+# Kontrol Bilgisi
+SETCOLOR 140 160 200
+SETCURSOR 10 24
+PRINTLN "[ESC] Cikis  |  Xtensa LX7 240MHz"
+
+toplamSaniye = 0
+
+WHILE 1
+  # Dakika ve Saniye Ayrıştırma
+  dk = toplamSaniye / 60
+  sn = toplamSaniye % 60
+
+  # Dijital HUD Ekran Kutusu
+  SETCOLOR 15 22 40
+  RECT 60 70 280 140
+
+  SETCOLOR 0 255 220
+  DRAWRECT 60 70 280 140
+  DRAWRECT 62 72 276 136
+
+  # Sayac Başlığı
+  SETCOLOR 0 200 255
+  SETCURSOR 16 7
+  PRINTLN "GECEN SURE (DK:SN)"
+
+  # Dijital Saat Görünümü (Kalınlaştırılmış Gösterge)
+  SETCOLOR 255 255 255
+  SETCURSOR 15 11
+
+  # Sıfır Doldurma (Zero-Padding)
+  IF dk < 10
+    PRINT "0"
+  ENDIF
+  PRINT dk
+  PRINT " : "
+  IF sn < 10
+    PRINT "0"
+  ENDIF
+  PRINTLN sn
+
+  # Kalınlık Efekti
+  SETCURSOR 15 12
+  IF dk < 10
+    PRINT "0"
+  ENDIF
+  PRINT dk
+  PRINT " : "
+  IF sn < 10
+    PRINT "0"
+  ENDIF
+  PRINTLN sn
+
+  # Alt Dinamik İlerleme Çubuğu
+  barW = (sn * 240) / 60
+  SETCOLOR 20 30 55
+  RECT 80 180 240 12
+
+  SETCOLOR 0 255 120
+  RECT 80 180 barW 12
+
+  SHOW
+  WAIT 1000
+
+  toplamSaniye = toplamSaniye + 1
+WEND

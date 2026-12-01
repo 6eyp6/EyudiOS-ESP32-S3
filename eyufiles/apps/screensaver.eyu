@@ -1,0 +1,58 @@
+# ============================================================
+# EyudiOS - Siber NTP Ekran Koruyucu
+# Dosya: /apps/screensaver.eyu
+# ============================================================
+
+CURSOR 0
+CLEAR
+
+cx = 200
+cy = 150
+t = 0
+
+WHILE 1
+  # Çift Tamponlu Temizleme
+  CLEAR 0x0508
+
+  # Sistem Ekran ve Zaman Bilgilerini Oku
+  GETSCREEN
+
+  # Dinamik Açı İlerlemesi
+  t = t + 1
+
+  # 1. Siber Halka Parçacık Dalgası
+  FOR i = 0 TO 350 STEP 12
+    rad = i * 0.01745329
+    r1 = 95 + SIN(t * 0.08 + i * 0.05) * 12
+    x1 = cx + COS(rad) * r1
+    y1 = cy + SIN(rad) * r1
+    SETCOLOR 0 220 255
+    PIXEL x1 y1
+
+    r2 = 70 + COS(t * 0.1 - i * 0.03) * 8
+    x2 = cx + COS(rad) * r2
+    y2 = cy + SIN(rad) * r2
+    SETCOLOR 255 0 150
+    PIXEL x2 y2
+  NEXT i
+
+  # 2. Parıltılı Merkez HUD Kutusu
+  SETCOLOR 15 25 45
+  RECT cx - 90 cy - 30 180 60
+
+  SETCOLOR 0 255 200
+  DRAWRECT cx - 92 cy - 32 184 64
+
+  # 3. Zaman ve Tarih Metinleri
+  SETCOLOR 255 255 255
+  SETCURSOR 15 10
+  PRINTLN "{time_str}"
+
+  SETCOLOR 0 200 255
+  SETCURSOR 13 12
+  PRINTLN "{date_str}"
+
+  # Ekrana Çiz ve Bekle (50 FPS)
+  SHOW
+  WAIT 20
+WEND

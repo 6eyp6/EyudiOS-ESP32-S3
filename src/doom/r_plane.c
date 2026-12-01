@@ -86,7 +86,7 @@ int floorclip[MAX_SCREENWIDTH], ceilingclip[MAX_SCREENWIDTH]; // dropoff overflo
 
 // spanstart holds the start of a plane span; initialized to 0 at start
 
-static int spanstart[MAX_SCREENHEIGHT];                // killough 2/8/98
+EXT_RAM_BSS_ATTR static int spanstart[MAX_SCREENHEIGHT];                // killough 2/8/98
 
 //
 // texture mapping
@@ -98,13 +98,14 @@ static fixed_t planeheight;
 // killough 2/8/98: make variables static
 
 static fixed_t basexscale, baseyscale;
-static fixed_t cachedheight[MAX_SCREENHEIGHT];
-static fixed_t cacheddistance[MAX_SCREENHEIGHT];
-static fixed_t cachedxstep[MAX_SCREENHEIGHT];
-static fixed_t cachedystep[MAX_SCREENHEIGHT];
+EXT_RAM_BSS_ATTR static fixed_t cachedheight[MAX_SCREENHEIGHT];
+EXT_RAM_BSS_ATTR static fixed_t cacheddistance[MAX_SCREENHEIGHT];
+EXT_RAM_BSS_ATTR static fixed_t cachedxstep[MAX_SCREENHEIGHT];
+EXT_RAM_BSS_ATTR static fixed_t cachedystep[MAX_SCREENHEIGHT];
 static fixed_t xoffs,yoffs;    // killough 2/28/98: flat offsets
 
-fixed_t yslope[MAX_SCREENHEIGHT], distscale[MAX_SCREENWIDTH];
+EXT_RAM_BSS_ATTR fixed_t yslope[MAX_SCREENHEIGHT];
+EXT_RAM_BSS_ATTR fixed_t distscale[MAX_SCREENWIDTH];
 
 //
 // R_InitPlanes

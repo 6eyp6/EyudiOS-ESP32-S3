@@ -210,7 +210,11 @@ void P_ChangeSwitchTexture
     return; /* no switch texture was found to change */
   *texture = switchlist[i^1];
 
-  S_StartSound(soundorg, sound);
+  if (soundorg != NULL) {
+    S_StartSound(soundorg, sound);
+  } else {
+    S_StartSound(players[displayplayer].mo, sound);
+  }
 
   if (useAgain)
     P_StartButton(line, position, switchlist[i], BUTTONTIME);

@@ -1,6 +1,7 @@
 #include "DoomEngine.h"
 #include "Globals.h"
 #include <esp_task_wdt.h>
+#include <esp_attr.h>
 
 extern "C" {
     // Declarations for PrBoom symbols
@@ -14,10 +15,11 @@ extern "C" {
 }
 
 static TaskHandle_t doomTaskHandle = nullptr;
+static StackType_t* doomTaskStackDRAM = nullptr;
 static bool prevHeldKeys[256] = {false};
 
 // C-linkage display bridge called from i_video.c:I_FinishUpdate
-extern "C" void doom_display_frame(const uint8_t* scr, const uint16_t* palette) {
+extern "C" void doom_display_frame(const uint8_t* scr, const uint32_t* palette) {
     if (!showDoom || !eyeDoom.isRunning) return;
     
     extern volatile int sdReadCount;
@@ -26,53 +28,40 @@ extern "C" void doom_display_frame(const uint8_t* scr, const uint16_t* palette) 
     frameCount++;
     if (millis() - lastFPSPrint > 1000) {
         float fps = frameCount * 1000.0f / (millis() - lastFPSPrint);
-        Serial.printf("[DOOM-DEBUG] Doom Engine FPS: %.2f (SD Reads: %d)\n", fps, sdReadCount);
+        logCatf(LOG_DOOM, "Doom Engine FPS: %.2f (SD Reads: %d)", fps, sdReadCount);
         sdReadCount = 0;
         frameCount = 0;
         lastFPSPrint = millis();
     }
     
-    static const uint16_t* lastPalettePtr = nullptr;
     static uint8_t nativePalette[256];
-    static uint16_t lastPaletteContent[256];
     
-    bool paletteChanged = (palette != lastPalettePtr);
-    if (!paletteChanged) {
+    if (palette) {
         for (int i = 0; i < 256; i++) {
-            if (palette[i] != lastPaletteContent[i]) {
-                paletteChanged = true;
-                break;
-            }
-        }
-    }
-    
-    if (paletteChanged) {
-        lastPalettePtr = palette;
-        Serial.println("[DOOM-PAL] Palette Changed! Converted colors:");
-        for (int i = 0; i < 256; i++) {
-            lastPaletteContent[i] = palette[i];
-            uint16_t color = palette[i];
+            uint32_t color = palette[i];
             
-            uint8_t r_5 = (color >> 11) & 0x1F; // 0-31
-            uint8_t g_6 = (color >> 5) & 0x3F;  // 0-63
-            uint8_t b_5 = color & 0x1F;         // 0-31
+            uint8_t r = (color >> 16) & 0xFF;
+            uint8_t g = (color >> 8) & 0xFF;
+            uint8_t b = color & 0xFF;
             
-            // Map to binary ON/OFF states based on threshold (ideal for 3-bit/8-color display)
-            uint8_t r = (r_5 >= 14) ? 255 : 0;
-            uint8_t g = (g_6 >= 28) ? 255 : 0;
-            uint8_t b = (b_5 >= 14) ? 255 : 0;
-            
-            nativePalette[i] = videodisplay.base.rgb(r, g, b);
-            if (i < 8) {
-                Serial.printf("  idx %d: 0x%04X -> R:%d G:%d B:%d -> native 0x%02X\n", i, color, r, g, b, nativePalette[i]);
+            if (vgaBitMode == 8) {
+                uint8_t r3 = (r * 7 + 127) / 255;
+                uint8_t g3 = (g * 7 + 127) / 255;
+                uint8_t b2 = (b * 3 + 127) / 255;
+                nativePalette[i] = (r3 & 0x07) | ((g3 & 0x07) << 3) | ((b2 & 0x03) << 6);
+            } else {
+                uint8_t r1 = (r >= 128) ? 1 : 0;
+                uint8_t g1 = (g >= 128) ? 1 : 0;
+                uint8_t b1 = (b >= 128) ? 1 : 0;
+                nativePalette[i] = (r1 ? 0x07 : 0) | (g1 ? 0x38 : 0) | (b1 ? 0xC0 : 0);
             }
         }
     }
     
     if (doomFrameReady) return;
     
-    static int scaleMapX[400];
-    static int scaleMapY[300];
+    static int scaleMapX[400] EXT_RAM_ATTR;
+    static int scaleMapY[300] EXT_RAM_ATTR;
     static bool scaleMapsInitialized = false;
     if (!scaleMapsInitialized) {
         for (int x = 0; x < 400; x++) {
@@ -127,7 +116,7 @@ static void doomThreadTask(void* pvParameters) {
     // Run the main game loop
     doom_main(argc, argv);
     
-    Serial.println("[DOOM] Game loop exited.");
+    logToFile("[DOOM] Game loop exited.");
     eyeDoom.isRunning = false;
     doomTaskHandle = nullptr;
     vTaskDelete(NULL);
@@ -138,9 +127,9 @@ DoomEngine::DoomEngine() {
 }
 
 bool DoomEngine::init(String wadPath) {
-    Serial.println("[DOOM-DEBUG] DoomEngine::init started");
+    logToFile("[DOOM-DEBUG] DoomEngine::init started");
     if (isRunning) {
-        Serial.println("[DOOM-DEBUG] Already running, returning true");
+        logToFile("[DOOM-DEBUG] Already running, returning true");
         return true;
     }
     
@@ -161,10 +150,10 @@ bool DoomEngine::init(String wadPath) {
     currentWadPath = wadPath;
     
     if (!doomFrameBuffer) {
-        Serial.println("[DOOM-DEBUG] Allocating frame buffer...");
+        logToFile("[DOOM-DEBUG] Allocating frame buffer...");
         doomFrameBuffer = (uint8_t*)heap_caps_malloc(400 * 300, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
         if (!doomFrameBuffer) {
-            Serial.println("[DOOM-ERR] PSRAM framebuffer allocation failed!");
+            logToFile("[DOOM-ERR] PSRAM framebuffer allocation failed!");
             return false;
         }
     }
@@ -172,28 +161,55 @@ bool DoomEngine::init(String wadPath) {
     doomLoadingActive = true;
     doomLoadingProgress = 0;
     strcpy(doomLoadingText, "Starting Doom...");
+    doom_mouse_dx = 0;
+    doom_mouse_dy = 0;
+    doom_mouse_buttons = 0;
     
-    // Create Doom runner thread on Core 0 (keeping Core 1 for VGA and OS tasks)
+    // Create Doom runner thread on Core 0 with Internal DRAM Stack 🛡️
     isRunning = true;
-    Serial.println("[DOOM-DEBUG] Creating EyuDoom task on Core 0...");
-    BaseType_t res = xTaskCreatePinnedToCore(
-        doomThreadTask, 
-        "EyuDoom", 
-        32768, // Larger stack for PrBoom
-        NULL, 
-        1, // Lower priority to avoid starving IDLE tasks
-        &doomTaskHandle, 
-        0 // Core 0
-    );
-    
-    if (res != pdPASS) {
-        Serial.println("[DOOM-ERR] Failed to create Doom task!");
+    logToFile("[DOOM-DEBUG] Creating EyuDoom task on Core 0...");
+
+    static StaticTask_t doomTaskTCB;
+    const uint32_t doomStackSize = 16384; // 16KB Stack in Internal DRAM
+
+    if (!doomTaskStackDRAM) {
+        doomTaskStackDRAM = (StackType_t*)heap_caps_malloc(doomStackSize * sizeof(StackType_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    }
+
+    if (doomTaskStackDRAM) {
+        doomTaskHandle = xTaskCreateStaticPinnedToCore(
+            doomThreadTask,
+            "EyuDoom",
+            doomStackSize,
+            NULL,
+            1,
+            doomTaskStackDRAM,
+            &doomTaskTCB,
+            0 // Core 0
+        );
+    }
+
+    if (!doomTaskHandle) {
+        logToFile("[DOOM-WARN] Static task creation failed, trying fallback xTaskCreatePinnedToCore...");
+        xTaskCreatePinnedToCore(
+            doomThreadTask, 
+            "EyuDoom", 
+            12288, // 12KB stack fallback
+            NULL, 
+            1,
+            &doomTaskHandle, 
+            0
+        );
+    }
+
+    if (!doomTaskHandle) {
+        logToFile("[DOOM-ERR] Failed to create Doom task!");
         isRunning = false;
         doomLoadingActive = false;
         return false;
     }
     
-    Serial.println("[DOOM-DEBUG] DoomEngine::init finished");
+    logToFile("[DOOM-DEBUG] DoomEngine::init finished");
     return true;
 }
 
@@ -208,17 +224,19 @@ void DoomEngine::render(int x, int y, int w, int h) {
 
 void DoomEngine::toggleFullscreen() {
     fullscreen = !fullscreen;
-    Serial.printf("[DOOM] Fullscreen: %s\n", fullscreen ? "ON" : "OFF");
+    char dBuf[64];
+    snprintf(dBuf, sizeof(dBuf), "[DOOM] Fullscreen: %s", fullscreen ? "ON" : "OFF");
+    logToFile(String(dBuf));
 }
 
 void DoomEngine::stop() {
     if (!isRunning) return;
     
-    Serial.println("[DOOM] Stopping game engine...");
+    logToFile("[DOOM] Stopping game engine...");
     
-    // Request game exit inside Doom engine
-    // We can simulate an Escape key or tell game to exit. 
-    // In PrBoom we can set gameaction = ga_nothing or force exit since we are deleting the task.
+    doom_mouse_dx = 0;
+    doom_mouse_dy = 0;
+    doom_mouse_buttons = 0;
     isRunning = false;
     if (doomTaskHandle) {
         vTaskDelete(doomTaskHandle);
@@ -232,6 +250,10 @@ void DoomEngine::stop() {
     if (doomFrameBuffer) {
         heap_caps_free(doomFrameBuffer);
         doomFrameBuffer = nullptr;
+    }
+    if (doomTaskStackDRAM) {
+        heap_caps_free(doomTaskStackDRAM);
+        doomTaskStackDRAM = nullptr;
     }
     doomFrameReady = false;
 }

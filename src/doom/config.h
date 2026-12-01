@@ -231,6 +231,10 @@
 //#define exit(a) assert(a!=0)
 
 #include <esp_heap_caps.h>
+#include <esp_attr.h>
+#ifndef EXT_RAM_BSS_ATTR
+#define EXT_RAM_BSS_ATTR EXT_RAM_ATTR
+#endif
 #define malloc(sz) heap_caps_malloc(sz, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
 #define calloc(n, sz) heap_caps_calloc(n, sz, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
 #define realloc(ptr, sz) heap_caps_realloc(ptr, sz, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)

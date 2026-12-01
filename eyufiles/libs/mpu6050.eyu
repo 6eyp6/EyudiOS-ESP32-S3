@@ -1,0 +1,79 @@
+# ============================================================
+# MPU-6050 6-Axis IMU Pure EyuScript Library
+# EyuOS Universal Hardware Driver
+# ============================================================
+#pragma once
+
+# MPU6050 Sabitleri
+# MPU_ADDR: 0x68 (varsayilan) veya 0x69
+# PWR_MGMT_1: 0x6B (Uyku modu: 0x00 ile kapatilir)
+# ACCEL_XOUT_H: 0x3B (Signed 16-bit Big-Endian)
+# ACCEL_YOUT_H: 0x3D
+# ACCEL_ZOUT_H: 0x3F
+# TEMP_OUT_H:  0x41
+# GYRO_XOUT_H:  0x43
+# GYRO_YOUT_H:  0x45
+# GYRO_ZOUT_H:  0x47
+
+FUNC mpu_init
+  LOCAL addr, pwr_reg, clk_val, whoami
+  addr = 0x68
+  pwr_reg = 0x6B
+  clk_val = 0x00
+
+  # I2C Donanımını 400kHz Hızlı Modda Başlat
+  i2c_begin -1 -1 400000
+
+  # Uyku Modunu Devre Dışı Bırak (Dahili osilatör aktif)
+  i2c_write addr pwr_reg clk_val
+
+  # Sensör Kimliğini Kontrol Et (WHO_AM_I register 0x75 -> 0x68)
+  i2c_read_u8 addr 0x75 whoami
+  IF whoami == 0x68
+    RETURN 1
+  ENDIF
+  RETURN 0
+ENDFUNC
+
+FUNC mpu_read_ax
+  LOCAL raw_x
+  i2c_read_s16 0x68 0x3B raw_x
+  RETURN raw_x
+ENDFUNC
+
+FUNC mpu_read_ay
+  LOCAL raw_y
+  i2c_read_s16 0x68 0x3D raw_y
+  RETURN raw_y
+ENDFUNC
+
+FUNC mpu_read_az
+  LOCAL raw_z
+  i2c_read_s16 0x68 0x3F raw_z
+  RETURN raw_z
+ENDFUNC
+
+FUNC mpu_read_temp
+  LOCAL raw_t, c_temp
+  i2c_read_s16 0x68 0x41 raw_t
+  c_temp = raw_t / 340 + 36
+  RETURN c_temp
+ENDFUNC
+
+FUNC mpu_read_gx
+  LOCAL raw_gx
+  i2c_read_s16 0x68 0x43 raw_gx
+  RETURN raw_gx
+ENDFUNC
+
+FUNC mpu_read_gy
+  LOCAL raw_gy
+  i2c_read_s16 0x68 0x45 raw_gy
+  RETURN raw_gy
+ENDFUNC
+
+FUNC mpu_read_gz
+  LOCAL raw_gz
+  i2c_read_s16 0x68 0x47 raw_gz
+  RETURN raw_gz
+ENDFUNC

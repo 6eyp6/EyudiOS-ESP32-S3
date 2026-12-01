@@ -109,10 +109,18 @@ void I_StartFrame (void)
 				case 0x50: doomKey = 0xac; break; // Left Arrow -> KEYD_LEFTARROW
 				case 0x4F: doomKey = 0xae; break; // Right Arrow -> KEYD_RIGHTARROW
 				
-				case 0x1A: doomKey = 'w'; break; // W
-				case 0x16: doomKey = 's'; break; // S
-				case 0x04: doomKey = 'a'; break; // A
-				case 0x07: doomKey = 'd'; break; // D
+				case 0x1A: doomKey = 0xad; break; // W -> Walk Forward (KEYD_UPARROW)
+				case 0x16: doomKey = 0xaf; break; // S -> Walk Backward (KEYD_DOWNARROW)
+				case 0x04: doomKey = ',';  break; // A -> Strafe Left (comma)
+				case 0x07: doomKey = '.';  break; // D -> Strafe Right (period)
+
+				case 0x1E: doomKey = '1'; break;  // 1 -> Weapon 1
+				case 0x1F: doomKey = '2'; break;  // 2 -> Weapon 2
+				case 0x20: doomKey = '3'; break;  // 3 -> Weapon 3
+				case 0x21: doomKey = '4'; break;  // 4 -> Weapon 4
+				case 0x22: doomKey = '5'; break;  // 5 -> Weapon 5
+				case 0x23: doomKey = '6'; break;  // 6 -> Weapon 6
+				case 0x24: doomKey = '7'; break;  // 7 -> Weapon 7
 				
 				case 0x2C: doomKey = 0x20; break; // Space -> KEYD_SPACEBAR (Open Doors/Use)
 				case 0x28: doomKey = 13;   break; // Enter -> KEYD_ENTER (Select/Accept)
@@ -120,6 +128,7 @@ void I_StartFrame (void)
 				
 				case 0x09: doomKey = 0x80+0x1d; break; // F key -> Shoot (KEYD_RCTRL)
 				case 0xE0: case 0xE4: doomKey = 0x80+0x1d; break; // Left/Right Ctrl -> Shoot
+				case 0xE1: case 0xE5: doomKey = 0x80+0x36; break; // Left/Right Shift -> Run (KEYD_RSHIFT)
 			}
 			
 			if (doomKey != -1) {
@@ -131,6 +140,28 @@ void I_StartFrame (void)
 				D_PostEvent(&ev);
 			}
 		}
+	}
+
+	// Mouse event processing for Doom
+	extern volatile int doom_mouse_dx;
+	extern volatile int doom_mouse_dy;
+	extern volatile uint8_t doom_mouse_buttons;
+
+	static uint8_t lastMouseButtons = 0;
+	int m_dx = doom_mouse_dx;
+	int m_dy = doom_mouse_dy;
+	doom_mouse_dx = 0;
+	doom_mouse_dy = 0;
+	uint8_t m_buttons = doom_mouse_buttons;
+
+	if (m_dx != 0 || m_dy != 0 || m_buttons != lastMouseButtons) {
+		lastMouseButtons = m_buttons;
+		event_t ev;
+		ev.type = ev_mouse;
+		ev.data1 = (int)m_buttons;
+		ev.data2 = m_dx;
+		ev.data3 = -m_dy;
+		D_PostEvent(&ev);
 	}
 }
 
@@ -154,24 +185,27 @@ static uint16_t *screena, *screenb;
 // I_FinishUpdate
 //
 
-extern void doom_display_frame(const uint8_t* scr, const uint16_t* palette);
-int16_t lcdpal[256];
+extern void doom_display_frame(const uint8_t* scr, const uint32_t* palette);
+uint32_t lcdpal[256];
 
 void I_FinishUpdate (void)
 {
 	uint8_t *scr=(uint8_t*)screens[0].data;
-	doom_display_frame(scr, (uint16_t*)lcdpal);
+	doom_display_frame(scr, lcdpal);
 }
 
 void I_SetPalette (int pal)
 {
-	int i, r, g, b, v;
+	int i;
 	int pplump = W_GetNumForName("PLAYPAL");
 	const byte * palette = W_CacheLumpNum(pplump);
-	palette+=pal*(3*256);
-	for (i=0; i<256 ; i++) {
-		v=((palette[0]>>3)<<11)+((palette[1]>>2)<<5)+(palette[2]>>3);
-		lcdpal[i]=v;
+	palette += pal * (3 * 256);
+	for (i = 0; i < 256; i++) {
+		// Store true 24-bit RGB (R: bits 23-16, G: bits 15-8, B: bits 7-0)
+		uint32_t r = palette[0];
+		uint32_t g = palette[1];
+		uint32_t b = palette[2];
+		lcdpal[i] = (r << 16) | (g << 8) | b;
 		palette += 3;
 	}
 	W_UnlockLumpNum(pplump);

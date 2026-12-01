@@ -19,54 +19,142 @@
 static uint16_t iconColors[] = {
   /* 0 System  */ EYU_RGB565(40,  180, 80),
   /* 1 Eyudio  */ EYU_RGB565(0,   240, 200),
-  /* 2 Setup   */ EYU_RGB565(200, 180, 40),
-  /* 3 Files   */ EYU_RGB565(40,  160, 200),
-  /* 4 WiFi    */ EYU_RGB565(60,  200, 255),
-  /* 5 Info    */ EYU_RGB565(160, 220, 80),
-  /* 6 Term    */ EYU_RGB565(0,   220, 100),
-  /* 7 Code    */ EYU_RGB565(0,   255, 140),
-  /* 8 Blue    */ EYU_RGB565(80,  140, 255),
-  /* 9 Logs    */ EYU_RGB565(220, 80,  80),
-  /* 10 Browser*/ EYU_RGB565(255, 160, 40),
-  /* 11 FTP    */ EYU_RGB565(120, 80,  255),
-  /* 12 Disp   */ EYU_RGB565(255, 100, 150),
-  /* 13 Serv   */ EYU_RGB565(255, 150, 40),
-  /* 14 Doom   */ EYU_RGB565(255, 0,   0),
-  /* 15 Market */ EYU_RGB565(255, 0,   255),
+  /* 2 Tasks   */ EYU_RGB565(255, 140, 0),
+  /* 3 Setup   */ EYU_RGB565(200, 180, 40),
+  /* 4 Files   */ EYU_RGB565(40,  160, 200),
+  /* 5 WiFi    */ EYU_RGB565(60,  200, 255),
+  /* 6 Info    */ EYU_RGB565(160, 220, 80),
+  /* 7 Term    */ EYU_RGB565(0,   220, 100),
+  /* 8 Code    */ EYU_RGB565(0,   255, 140),
+  /* 9 Blue    */ EYU_RGB565(80,  140, 255),
+  /* 10 Logs   */ EYU_RGB565(220, 80,  80),
+  /* 11 Browser*/ EYU_RGB565(255, 160, 40),
+  /* 12 FTP    */ EYU_RGB565(120, 80,  255),
+  /* 13 Disp   */ EYU_RGB565(255, 100, 150),
+  /* 14 Serv   */ EYU_RGB565(255, 150, 40),
+  /* 15 Doom   */ EYU_RGB565(255, 0,   0),
+  /* 16 Retro  */ EYU_RGB565(140, 80,  220),
+  /* 17 Market */ EYU_RGB565(255, 0,   255),
+  /* 18 Mirror */ EYU_RGB565(0,   200, 255),
 };
 static const int numIconColors = sizeof(iconColors) / sizeof(iconColors[0]);
 
 // ---- İkon Sembolleri (2 karakter, büyük harf) ----
 static const char* iconSymbols[] = {
-  "SY", "EY", "CF", "FL",
-  "NW", "?",  ">>", "<>",
-  "BT", "LG", "WW", "FT",
-  "DP", "SR", "DM", "MK"
+  "SY", "EY", "TS", "CF",
+  "FL", "NW", "IN", ">>",
+  "<>", "BT", "LG", "WW",
+  "FT", "DP", "SR", "DM",
+  "GB", "MK", "MR"
 };
+static const int numIconSymbols = sizeof(iconSymbols) / sizeof(iconSymbols[0]);
+
+static uint16_t getDesktopItemColor(int i) {
+  int id = desktopItems[i].appId;
+  if (id >= 0 && id < numIconColors) return iconColors[id];
+  return D_ACCENT;
+}
+
+static String getDesktopItemSymbol(int i) {
+  int id = desktopItems[i].appId;
+  if (id >= 0 && id < numIconSymbols) return String(iconSymbols[id]);
+  String nm = desktopItems[i].name;
+  String sym = (nm.length() >= 2) ? nm.substring(0, 2) : (nm + " ");
+  sym.toUpperCase();
+  return sym;
+}
 
 
 
+
+struct IconBoundsCache {
+  int16_t bx, by;
+  uint16_t bw, bh;
+  int16_t lx, ly;
+  uint16_t lw, lh;
+  bool valid;
+};
+static IconBoundsCache iconMetricsCache[36];
+
+int desktopPage = 0;
+
+static int getGridCols() {
+  if (desktopGridMode == 1) {
+    if (SCREEN_WIDTH <= 360) return 3;
+    if (SCREEN_WIDTH <= 480) return 4;
+    return max(4, min(10, (SCREEN_WIDTH - 24) / 94));
+  } else {
+    if (SCREEN_WIDTH <= 360) return 4;
+    if (SCREEN_WIDTH <= 480) return 5;
+    return max(5, min(14, (SCREEN_WIDTH - 20) / ICON_CELL));
+  }
+}
+
+static int getGridRows() {
+  if (desktopGridMode == 1) {
+    if (SCREEN_HEIGHT <= 260) return 3;
+    if (SCREEN_HEIGHT <= 360) return 4;
+    return max(3, min(8, (SCREEN_HEIGHT - STATUS_BAR_HEIGHT - 20) / 66));
+  } else {
+    if (SCREEN_HEIGHT <= 260) return 3;
+    if (SCREEN_HEIGHT <= 360) return 4;
+    return max(4, min(10, (SCREEN_HEIGHT - STATUS_BAR_HEIGHT - 24) / (ICON_CELL + 14)));
+  }
+}
+
+int getItemsPerPage() {
+  if (desktopGridMode == 1 || desktopGridMode == 0) {
+    return getGridCols() * getGridRows();
+  }
+  return desktopItemCount;
+}
+
+int getTotalDesktopPages() {
+  int ipp = getItemsPerPage();
+  return (desktopItemCount + ipp - 1) / ipp;
+}
 
 // ============================================================
 // Yardımcı: İkon hücresi orta noktası hesapla (grid moduna göre)
 // ============================================================
 static void getIconXY(int i, int &ix, int &iy) {
   if (desktopGridMode == 1) {
-    // Large 4-col grid: 4 columns, 96px cells
-    int col = i % 4;
-    int row = i / 4;
-    ix = 4 + col * 98;
-    iy = STATUS_BAR_HEIGHT + 4 + row * 74;
-  } else if (desktopGridMode == 2) {
-    // Minimal list mode: single column
+    int cols = getGridCols();
+    int rows = getGridRows();
+    int ipp = cols * rows;
+    int page = i / ipp;
+    if (page != desktopPage) {
+      ix = -999; iy = -999;
+      return;
+    }
+    int rel = i % ipp;
+    int col = rel % cols;
+    int row = rel / cols;
+    int totalGridW = cols * 92;
+    int startX = max(10, (SCREEN_WIDTH - totalGridW) / 2);
+    ix = startX + col * 92;
+    iy = STATUS_BAR_HEIGHT + 6 + row * 66;
+  } else if (desktopGridMode == 2 || desktopGridMode == 3) {
+    // Minimal list mode / Vertical List: single column, top to bottom
     ix = 4;
-    iy = STATUS_BAR_HEIGHT + 2 + i * 18;
+    iy = STATUS_BAR_HEIGHT + 4 + i * 18;
   } else {
-    // Normal grid (default GRID_COLS)
-    int col = i % GRID_COLS;
-    int row = i / GRID_COLS;
-    ix = GRID_START_X + col * ICON_CELL;
-    iy = GRID_START_Y + row * (ICON_CELL + 14);
+    // Normal grid
+    int cols = getGridCols();
+    int rows = getGridRows();
+    int ipp = cols * rows;
+    int page = i / ipp;
+    if (page != desktopPage) {
+      ix = -999; iy = -999;
+      return;
+    }
+    int rel = i % ipp;
+    int col = rel % cols;
+    int row = rel / cols;
+    int totalGridW = cols * ICON_CELL;
+    int startX = max(10, (SCREEN_WIDTH - totalGridW) / 2);
+    ix = startX + col * ICON_CELL;
+    iy = STATUS_BAR_HEIGHT + 10 + row * (ICON_CELL + 14);
   }
 }
 
@@ -77,8 +165,9 @@ static void getIconXY(int i, int &ix, int &iy) {
 static void drawIcon(int i, bool selected, bool hovered) {
   int ix, iy;
   getIconXY(i, ix, iy);
+  if (ix < -50 || iy < -50) return;
 
-  uint16_t baseColor = (i < numIconColors) ? iconColors[i] : D_ACCENT;
+  uint16_t baseColor = getDesktopItemColor(i);
 
   // --- Gölge ---
   videodisplay.fillRoundRect(ix + 3, iy + 3, ICON_SIZE, ICON_SIZE, 8, D_SHADOW);
@@ -103,24 +192,58 @@ static void drawIcon(int i, bool selected, bool hovered) {
   }
 
   // --- Sembol ---
-  const char* sym = (i < (int)(sizeof(iconSymbols)/sizeof(iconSymbols[0]))) ?
-                    iconSymbols[i] : "??";
+  String symStr = getDesktopItemSymbol(i);
+
+  videodisplay.setFont(NULL);
   videodisplay.setTextSize(2);
   uint16_t symColor = selected ? D_BG : (hovered ? baseColor : D_WHITE);
   videodisplay.setTextColor(symColor);
-  // Simetrik ortalama: 2x font = 12px karakter genişliği, 2 karakter = 24px
-  videodisplay.setCursor(ix + (ICON_SIZE - 24) / 2, iy + (ICON_SIZE - 16) / 2 + 4);
-  videodisplay.print(sym);
 
-  // --- Etiket ---
-  String name = desktopItems[i].name;
-  if (name.length() > 6) name = name.substring(0, 5) + ".";
+  if (i < 36 && !iconMetricsCache[i].valid) {
+    videodisplay.setFont(NULL);
+    videodisplay.setTextSize(2);
+    videodisplay.getTextBounds(symStr.c_str(), 0, 0, &iconMetricsCache[i].bx, &iconMetricsCache[i].by, &iconMetricsCache[i].bw, &iconMetricsCache[i].bh);
+    videodisplay.setTextSize(1);
+    videodisplay.getTextBounds(desktopItems[i].name.c_str(), 0, 0, &iconMetricsCache[i].lx, &iconMetricsCache[i].ly, &iconMetricsCache[i].lw, &iconMetricsCache[i].lh);
+    iconMetricsCache[i].valid = true;
+  }
+
+  int16_t bx = (i < 36) ? iconMetricsCache[i].bx : 0;
+  int16_t by = (i < 36) ? iconMetricsCache[i].by : 0;
+  uint16_t bw = (i < 36) ? iconMetricsCache[i].bw : 24;
+  uint16_t bh = (i < 36) ? iconMetricsCache[i].bh : 14;
+
+  videodisplay.setFont(NULL);
+  videodisplay.setTextSize(2);
+  int symX = ix + (ICON_SIZE - bw) / 2 - bx;
+  int symY = iy + (ICON_SIZE - bh) / 2 - by + 2;
+  videodisplay.setCursor(symX, symY);
+  videodisplay.print(symStr.c_str());
+
+  // --- Etiket (Hover & Seçim durumunda tam isim rozeti, dot kesmesi yok) ---
+  videodisplay.setFont(NULL);
   videodisplay.setTextSize(1);
-  // Etiket ortalama (6px per char approx)
-  int labelW = name.length() * 6;
-  int labelX = ix + (ICON_SIZE - labelW) / 2;
-  videodisplay.setCursor(labelX, iy + ICON_SIZE + 4);
-  videodisplay.setTextColor(selected ? D_WHITE : D_GREY);
+  String name = desktopItems[i].name;
+  int16_t lx = (i < 36) ? iconMetricsCache[i].lx : 0;
+  int16_t ly = (i < 36) ? iconMetricsCache[i].ly : 0;
+  uint16_t lw = (i < 36) ? iconMetricsCache[i].lw : (name.length() * 6);
+  uint16_t lh = (i < 36) ? iconMetricsCache[i].lh : 8;
+
+  int labelX = ix + (ICON_SIZE - lw) / 2 - lx;
+  int labelY = iy + ICON_SIZE + 4 - ly;
+
+  if (selected) {
+    videodisplay.fillRoundRect(labelX - 3, labelY + ly - 2, lw + 6, lh + 4, 3, D_PANEL);
+    videodisplay.drawRoundRect(labelX - 3, labelY + ly - 2, lw + 6, lh + 4, 3, D_SEL_RING);
+    videodisplay.setTextColor(D_WHITE);
+  } else if (hovered) {
+    videodisplay.fillRoundRect(labelX - 3, labelY + ly - 2, lw + 6, lh + 4, 3, D_PANEL);
+    videodisplay.drawRoundRect(labelX - 3, labelY + ly - 2, lw + 6, lh + 4, 3, baseColor);
+    videodisplay.setTextColor(D_ACCENT);
+  } else {
+    videodisplay.setTextColor(D_GREY);
+  }
+  videodisplay.setCursor(labelX, labelY);
   videodisplay.print(name.c_str());
 }
 
@@ -156,11 +279,12 @@ static void drawStatusBar() {
   // BT: 2 veya 2 karakter = ~12px, sağdan 6px pay
   int x = SCREEN_WIDTH - 7;
 
-  // BLE göstergesi ("BT" veya "--"), 12px genişlik
-  videodisplay.setTextColor(ble_connected ? videodisplay.RGB(80,200,255) : D_GREY);
+  // BLE göstergesi ("MS", "BT" veya "--"), 12px genişlik
+  videodisplay.setTextColor((ble_connected || mouse_connected) ? videodisplay.RGB(80,200,255) : D_GREY);
   x -= 12;
   videodisplay.setCursor(x, 6);
-  videodisplay.print(ble_connected ? "BT" : "--");
+  videodisplay.print((ble_connected || mouse_connected) ? (mouse_connected ? "MS" : "BT") : "--");
+
 
   // Ayraç
   x -= 7;
@@ -195,6 +319,60 @@ static void drawStatusBar() {
 // ============================================================
 __attribute__((weak)) void registerExternalApps() {}
 __attribute__((weak)) bool launchExternalApp(const String &appName) { (void)appName; return false; }
+__attribute__((weak)) bool renderExternalApp(Window &win) { (void)win; return false; }
+__attribute__((weak)) void onExternalAppClose(const char *appName) { (void)appName; }
+__attribute__((weak)) bool handleExternalAppEscape(const String &appName) { (void)appName; return false; }
+__attribute__((weak)) bool handleExternalAppInputKey(const String &appName, ParsedKey pk) { (void)appName; (void)pk; return false; }
+__attribute__((weak)) bool externalAppNeedsRedrawOnMouseMove() { return false; }
+__attribute__((weak)) bool isExternalAppBlockingBluetooth() { return false; }
+__attribute__((weak)) void startExternalAppServices() {}
+
+// ============================================================
+// Market / SD Script Registration Helpers
+// ============================================================
+void addDesktopScript(const String &appName, const String &filePath) {
+  for (int i = 0; i < desktopItemCount; i++) {
+    if (desktopItems[i].name.equalsIgnoreCase(appName)) return;
+  }
+  if (desktopItemCount < 36) {
+    desktopItems[desktopItemCount].name = appName;
+    desktopItems[desktopItemCount].icon = "[EYU]";
+    desktopItems[desktopItemCount].isApp = false;
+    desktopItems[desktopItemCount].appId = 100 + desktopItemCount;
+    desktopItemCount++;
+    desktopNeedsRedraw = true;
+  }
+}
+
+void refreshDesktopScripts() {
+  if (!sdCardPresent) return;
+  bool gotSd = (sdMutex && xSemaphoreTake(sdMutex, pdMS_TO_TICKS(1000)) == pdTRUE);
+  File root = SD.open("/");
+  if (!root) {
+    if (gotSd) xSemaphoreGive(sdMutex);
+    return;
+  }
+  while (true) {
+    File f = root.openNextFile();
+    if (!f) break;
+    String fn = String(f.name());
+    if (!f.isDirectory() && (fn.endsWith(".eyu") || fn.endsWith(".EYU"))) {
+      if (!fn.startsWith("startup") && !fn.startsWith("autorun")) {
+        String cleanName = fn;
+        if (cleanName.startsWith("/")) cleanName = cleanName.substring(1);
+        cleanName = cleanName.substring(0, cleanName.length() - 4);
+        if (cleanName.length() > 0 && cleanName[0] >= 'a' && cleanName[0] <= 'z') {
+          cleanName[0] = cleanName[0] - 32;
+        }
+        addDesktopScript(cleanName, "/" + fn);
+      }
+    }
+    f.close();
+    if (desktopItemCount >= 34) break;
+  }
+  root.close();
+  if (gotSd) xSemaphoreGive(sdMutex);
+}
 
 // ============================================================
 // initializeDesktop
@@ -202,33 +380,38 @@ __attribute__((weak)) bool launchExternalApp(const String &appName) { (void)appN
 void initializeDesktop() {
   DesktopItem items[] = {
     { "System",   "[SYS]", true, 0 },
-    { "Settings", "[CFG]", true, 2 },
-    { "Files",    "[DIR]", true, 3 },
-    { "WiFi",     "[NET]", true, 4 },
-    { "Info",     "[INF]", true, 5 },
-    { "Term",     "[CMD]", true, 6 },
-    { "Code",     "[IDE]", true, 7 },
-    { "Blue",     "[BT]",  true, 8 },
-    { "Logs",     "[LOG]", true, 9 },
-    { "Browser",  "[WEB]", true, 10 },
-    { "FTP",      "[FTP]", true, 11 },
-    { "Display",  "[DSP]", true, 12 },
-    { "Services", "[SRV]", true, 13 },
-    { "Doom",     "[DM]",  true, 14 },
-    { "Market",   "[MK]",  true, 15 },
+    { "Tasks",    "[TSK]", true, 2 },
+    { "Settings", "[CFG]", true, 3 },
+    { "Files",    "[DIR]", true, 4 },
+    { "WiFi",     "[NET]", true, 5 },
+    { "Info",     "[INF]", true, 6 },
+    { "Term",     "[CMD]", true, 7 },
+    { "Code",     "[IDE]", true, 8 },
+    { "Blue",     "[BT]",  true, 9 },
+    { "Logs",     "[LOG]", true, 10 },
+    { "Browser",  "[WEB]", true, 11 },
+    { "FTP",      "[FTP]", true, 12 },
+    { "Display",  "[DSP]", true, 13 },
+    { "Services", "[SRV]", true, 14 },
+    { "Doom",     "[DM]",  true, 15 },
+    { "Retro",    "[GB]",  true, 16 },
+    { "Market",   "[MK]",  true, 17 },
+    { "Mirror",   "[MR]",  true, 18 },
   };
   int totalItems = sizeof(items) / sizeof(items[0]);
-  desktopItemCount = min(totalItems, 20);
+  desktopItemCount = min(totalItems, 36);
   for (int i = 0; i < desktopItemCount; i++) {
     desktopItems[i] = items[i];
   }
+  for (int c = 0; c < 36; c++) iconMetricsCache[c].valid = false;
   registerExternalApps();
+  refreshDesktopScripts();
 }
 
 
 
 void renderDesktop() {
-  if (showBootMenu || inMenu) return;
+  if (showBootMenu) return;
 
   // Akıllı temizleme: Desktop redraw istendiğinde (app çıkışları dahil) 
   // live wallpaper sistemini 1 kez tam temizliğe zorla.
@@ -242,8 +425,11 @@ void renderDesktop() {
   for (int i = 0; i < desktopItemCount; i++) {
     int ix, iy;
     getIconXY(i, ix, iy);
-    if (mouseX >= ix - 2 && mouseX <= ix + ICON_SIZE + 2 &&
-        mouseY >= iy - 2 && mouseY <= iy + ICON_SIZE + 12) {
+    if (ix < -50 || iy < -50) continue;
+    int w = (desktopGridMode == 1) ? 88 : ICON_SIZE;
+    int h = (desktopGridMode == 1) ? 58 : ICON_SIZE;
+    if (mouseX >= ix - 2 && mouseX <= ix + w + 2 &&
+        mouseY >= iy - 2 && mouseY <= iy + h + 12) {
       newHover = i;
       break;
     }
@@ -260,35 +446,59 @@ void renderDesktop() {
     extern void resetWallpaperClear(); // New helper
     renderWallpaper();
   }
+
   drawStatusBar();
 
   // İkonlar / Layout modu
   videodisplay.setFont(NULL);
-  if (desktopGridMode == 2) {
-    // ── Minimal List Mode ──────────────────────────────
-    const int MAX_VIS = (SCREEN_HEIGHT - STATUS_BAR_HEIGHT - 12) / 18;
-    for (int i = 0; i < desktopItemCount && i < MAX_VIS; i++) {
-      int ix, iy;
-      getIconXY(i, ix, iy);
+  if (desktopGridMode == 2 || desktopGridMode == 3) {
+    // ── Minimal / Vertical List Mode (Top-to-Bottom Sequential List) ──
+    const int ROW_H = 18;
+    const int MAX_VIS = max(1, (SCREEN_HEIGHT - STATUS_BAR_HEIGHT - 12) / ROW_H);
+    
+    // Dynamic scroll window based on selectedDesktopIndex
+    int firstVisible = 0;
+    if (selectedDesktopIndex >= MAX_VIS) {
+      firstVisible = selectedDesktopIndex - MAX_VIS + 1;
+    }
+
+    for (int visIdx = 0; visIdx < MAX_VIS && (firstVisible + visIdx) < desktopItemCount; visIdx++) {
+      int i = firstVisible + visIdx;
+      int iy = STATUS_BAR_HEIGHT + 4 + visIdx * ROW_H;
+      int ix = 4;
       bool sel = (i == selectedDesktopIndex);
-      uint16_t col = (i < numIconColors) ? iconColors[i] : D_ACCENT;
+      uint16_t col = getDesktopItemColor(i);
+
       // Row background
       if (sel) {
-        videodisplay.fillRect(0, iy - 1, SCREEN_WIDTH, 16, videodisplay.RGB(0, 50, 20));
+        videodisplay.fillRect(0, iy - 2, SCREEN_WIDTH, ROW_H - 1, videodisplay.RGB(0, 60, 25));
+        videodisplay.drawRect(0, iy - 2, SCREEN_WIDTH, ROW_H - 1, D_ACCENT);
         videodisplay.setTextColor(D_WHITE);
       } else if (i == hoveredItemIndex) {
-        videodisplay.fillRect(0, iy - 1, SCREEN_WIDTH, 16, videodisplay.RGB(0, 20, 8));
+        videodisplay.fillRect(0, iy - 2, SCREEN_WIDTH, ROW_H - 1, videodisplay.RGB(0, 25, 10));
         videodisplay.setTextColor(col);
       } else {
         videodisplay.setTextColor(D_GREY);
       }
-      // Colored bullet
-      videodisplay.fillRect(ix + 2, iy + 3, 6, 6, col);
-      // Arrow indicator
-      if (sel) { videodisplay.setCursor(ix + 10, iy); videodisplay.setTextColor(D_ACCENT); videodisplay.print(">"); }
-      // App name
-      videodisplay.setCursor(ix + 20, iy);
-      videodisplay.setTextColor(sel ? D_WHITE : D_GREY);
+
+      // Icon symbol / Tag box
+      String symStr = getDesktopItemSymbol(i);
+      videodisplay.fillRoundRect(ix + 2, iy - 1, 24, 14, 3, sel ? col : D_BG);
+      videodisplay.drawRoundRect(ix + 2, iy - 1, 24, 14, 3, col);
+      videodisplay.setTextSize(1);
+      videodisplay.setTextColor(sel ? D_BG : col);
+      videodisplay.setCursor(ix + 5, iy + 2);
+      videodisplay.print(symStr.c_str());
+
+      // Arrow indicator & App Name
+      if (sel) {
+        videodisplay.setCursor(ix + 32, iy + 2);
+        videodisplay.setTextColor(D_ACCENT);
+        videodisplay.print(">");
+      }
+      
+      videodisplay.setCursor(ix + 44, iy + 2);
+      videodisplay.setTextColor(sel ? D_WHITE : (i == hoveredItemIndex ? col : D_GREY));
       videodisplay.print(desktopItems[i].name.c_str());
     }
   } else {
@@ -297,33 +507,91 @@ void renderDesktop() {
       bool selected = (i == selectedDesktopIndex);
       bool hovered = (i == hoveredItemIndex);
       if (desktopGridMode == 1) {
-        // Large grid: draw big tiles (90x60px cells)
+        // Large grid: draw big tiles (88x58px cells, perfectly within 400x300)
         int ix, iy;
         getIconXY(i, ix, iy);
-        uint16_t baseColor = (i < numIconColors) ? iconColors[i] : D_ACCENT;
+        if (ix < -50 || iy < STATUS_BAR_HEIGHT || iy > SCREEN_HEIGHT - 30) continue; // Viewport clipping
+        uint16_t baseColor = getDesktopItemColor(i);
         bool sel = selected, hov = hovered;
-        videodisplay.fillRoundRect(ix, iy, 92, 62, 6, sel ? baseColor : (hov ? D_HOV : D_BG));
-        videodisplay.drawRoundRect(ix, iy, 92, 62, 6, sel ? D_SEL_RING : baseColor);
-        if (sel) videodisplay.drawRoundRect(ix-1, iy-1, 94, 64, 7, D_ACCENT);
+        videodisplay.fillRoundRect(ix, iy, 88, 58, 6, sel ? baseColor : (hov ? D_HOV : D_BG));
+        videodisplay.drawRoundRect(ix, iy, 88, 58, 6, sel ? D_SEL_RING : (hov ? baseColor : D_ACCENT2));
+        if (sel) videodisplay.drawRoundRect(ix - 1, iy - 1, 90, 60, 7, D_ACCENT);
+        
         // Symbol (large)
-        const char* sym = (i < (int)(sizeof(iconSymbols)/sizeof(iconSymbols[0]))) ? iconSymbols[i] : "??";
+        String symStr = getDesktopItemSymbol(i);
+        videodisplay.setFont(NULL);
         videodisplay.setTextSize(2);
-        videodisplay.setTextColor(sel ? D_BG : D_WHITE);
-        videodisplay.setCursor(ix + (92 - 24) / 2, iy + 14);
-        videodisplay.print(sym);
-        // Label (full name, up to 10 chars)
+        videodisplay.setTextColor(sel ? D_BG : (hov ? baseColor : D_WHITE));
+        int16_t sbx, sby; uint16_t sbw, sbh;
+        videodisplay.getTextBounds(symStr.c_str(), 0, 0, &sbx, &sby, &sbw, &sbh);
+        videodisplay.setCursor(ix + (88 - sbw) / 2 - sbx, iy + 16 - sby);
+        videodisplay.print(symStr.c_str());
+        
+        // Label (full name, cleanly centered)
+        videodisplay.setFont(NULL);
         videodisplay.setTextSize(1);
         String nm = desktopItems[i].name;
-        if (nm.length() > 10) nm = nm.substring(0, 9) + ".";
-        videodisplay.setTextColor(sel ? D_BG : D_GREY);
-        videodisplay.setCursor(ix + (92 - nm.length()*6)/2, iy + 42);
+        int16_t lbx, lby; uint16_t lbw, lbh;
+        videodisplay.getTextBounds(nm.c_str(), 0, 0, &lbx, &lby, &lbw, &lbh);
+        videodisplay.setTextColor(sel ? D_BG : (hov ? D_WHITE : D_GREY));
+        videodisplay.setCursor(ix + (88 - lbw) / 2 - lbx, iy + 42 - lby);
         videodisplay.print(nm.c_str());
       } else {
         drawIcon(i, selected, hovered);
       }
     }
-  }
 
+    // ── Grid Sayfalama Okları (Left < / Right >) ──
+    int totalPages = getTotalDesktopPages();
+    if (totalPages > 1) {
+      int lbW = 16, lbH = 48;
+      int lbX = 2, lbY = (SCREEN_HEIGHT - lbH) / 2;
+      int rbX = SCREEN_WIDTH - lbW - 2, rbY = lbY, rbW = lbW, rbH = lbH;
+      bool leftHov = (mouseX >= lbX && mouseX <= lbX + lbW && mouseY >= lbY && mouseY <= lbY + lbH);
+      bool rightHov = (mouseX >= rbX && mouseX <= rbX + rbW && mouseY >= rbY && mouseY <= rbY + rbH);
+      bool leftActive = (desktopPage > 0);
+      bool rightActive = (desktopPage < totalPages - 1);
+
+      // Sol Ok Butonu (<)
+      if (leftActive) {
+        videodisplay.fillRoundRect(lbX, lbY, lbW, lbH, 4, leftHov ? D_HOV : D_BG);
+        videodisplay.drawRoundRect(lbX, lbY, lbW, lbH, 4, leftHov ? D_SEL_RING : D_ACCENT);
+        videodisplay.setTextColor(leftHov ? D_SEL_RING : D_WHITE);
+      } else {
+        videodisplay.fillRoundRect(lbX, lbY, lbW, lbH, 4, D_BG);
+        videodisplay.drawRoundRect(lbX, lbY, lbW, lbH, 4, D_SHADOW);
+        videodisplay.setTextColor(D_GREY);
+      }
+      videodisplay.setFont(NULL);
+      videodisplay.setTextSize(2);
+      videodisplay.setCursor(lbX + 2, lbY + 16);
+      videodisplay.print("<");
+
+      // Sağ Ok Butonu (>)
+      if (rightActive) {
+        videodisplay.fillRoundRect(rbX, rbY, rbW, rbH, 4, rightHov ? D_HOV : D_BG);
+        videodisplay.drawRoundRect(rbX, rbY, rbW, rbH, 4, rightHov ? D_SEL_RING : D_ACCENT);
+        videodisplay.setTextColor(rightHov ? D_SEL_RING : D_WHITE);
+      } else {
+        videodisplay.fillRoundRect(rbX, rbY, rbW, rbH, 4, D_BG);
+        videodisplay.drawRoundRect(rbX, rbY, rbW, rbH, 4, D_SHADOW);
+        videodisplay.setTextColor(D_GREY);
+      }
+      videodisplay.setFont(NULL);
+      videodisplay.setTextSize(2);
+      videodisplay.setCursor(rbX + 3, rbY + 16);
+      videodisplay.print(">");
+
+      // Sayfa Göstergesi (Alt orta, örn: "1 / 2")
+      char pageBuf[16];
+      snprintf(pageBuf, sizeof(pageBuf), "%d / %d", desktopPage + 1, totalPages);
+      videodisplay.setFont(NULL);
+      videodisplay.setTextSize(1);
+      videodisplay.setTextColor(D_ACCENT2);
+      videodisplay.setCursor((SCREEN_WIDTH - strlen(pageBuf) * 6) / 2, SCREEN_HEIGHT - 10);
+      videodisplay.print(pageBuf);
+    }
+  }
 
   if (showSplash) drawSplashScreen();
   
@@ -335,19 +603,77 @@ void renderDesktop() {
 // handleDesktopInput
 // ============================================================
 void handleDesktopInput(ParsedKey key) {
-  if (key.normalizedKey == "LEFT" || (key.isArrow && key.arrowDirection == 2)) {
-    if (selectedDesktopIndex > 0) { selectedDesktopIndex--; desktopNeedsRedraw = true; }
+  if (desktopGridMode == 2 || desktopGridMode == 3) {
+    // ── Liste Modlarında (Grid Mode 2 & 3): Yukarı/Aşağı & Sol/Sağ Sıralı İlerleme ──
+    if (key.normalizedKey == "UP" || (key.isArrow && key.arrowDirection == 0) ||
+        key.normalizedKey == "LEFT" || (key.isArrow && key.arrowDirection == 2)) {
+      if (selectedDesktopIndex > 0) {
+        selectedDesktopIndex--;
+        desktopNeedsRedraw = true;
+      }
+    }
+    else if (key.normalizedKey == "DOWN" || (key.isArrow && key.arrowDirection == 1) ||
+             key.normalizedKey == "RIGHT" || (key.isArrow && key.arrowDirection == 3)) {
+      if (selectedDesktopIndex < desktopItemCount - 1) {
+        selectedDesktopIndex++;
+        desktopNeedsRedraw = true;
+      }
+    }
+  } else {
+    // ── Normal / Large Grid Modlarında Matris İlerleme ──
+    int cols = getGridCols();
+    int ipp = getItemsPerPage();
+    if (key.normalizedKey == "LEFT" || (key.isArrow && key.arrowDirection == 2)) {
+      if (selectedDesktopIndex > 0) {
+        selectedDesktopIndex--;
+        desktopPage = selectedDesktopIndex / ipp;
+        desktopNeedsRedraw = true;
+      } else if (desktopPage > 0) {
+        desktopPage--;
+        selectedDesktopIndex = min(desktopItemCount - 1, (desktopPage + 1) * ipp - 1);
+        desktopNeedsRedraw = true;
+      }
+    }
+    else if (key.normalizedKey == "RIGHT" || (key.isArrow && key.arrowDirection == 3)) {
+      if (selectedDesktopIndex < desktopItemCount - 1) {
+        selectedDesktopIndex++;
+        desktopPage = selectedDesktopIndex / ipp;
+        desktopNeedsRedraw = true;
+      }
+    }
+    else if (key.normalizedKey == "UP" || (key.isArrow && key.arrowDirection == 0)) {
+      if (selectedDesktopIndex >= cols) {
+        selectedDesktopIndex -= cols;
+        desktopPage = selectedDesktopIndex / ipp;
+        desktopNeedsRedraw = true;
+      } else if (desktopPage > 0) {
+        desktopPage--;
+        int rel = selectedDesktopIndex % ipp;
+        selectedDesktopIndex = max(0, (desktopPage * ipp) + min(rel, ipp - 1));
+        desktopNeedsRedraw = true;
+      }
+    }
+    else if (key.normalizedKey == "DOWN" || (key.isArrow && key.arrowDirection == 1)) {
+      if (selectedDesktopIndex + cols < desktopItemCount) {
+        selectedDesktopIndex += cols;
+        desktopPage = selectedDesktopIndex / ipp;
+        desktopNeedsRedraw = true;
+      }
+    }
   }
-  else if (key.normalizedKey == "RIGHT" || (key.isArrow && key.arrowDirection == 3)) {
-    if (selectedDesktopIndex < desktopItemCount - 1) { selectedDesktopIndex++; desktopNeedsRedraw = true; }
+
+  // TAB tuşu ile sayfalar arası direkt geçiş (1. tab <-> 2. tab)
+  if (key.normalizedKey == "\t" || key.normalizedKey == "TAB") {
+    int totalPages = getTotalDesktopPages();
+    if (totalPages > 1) {
+      desktopPage = (desktopPage + 1) % totalPages;
+      selectedDesktopIndex = desktopPage * getItemsPerPage();
+      desktopNeedsRedraw = true;
+      return;
+    }
   }
-  else if (key.normalizedKey == "UP" || (key.isArrow && key.arrowDirection == 0)) {
-    if (selectedDesktopIndex >= GRID_COLS) { selectedDesktopIndex -= GRID_COLS; desktopNeedsRedraw = true; }
-  }
-  else if (key.normalizedKey == "DOWN" || (key.isArrow && key.arrowDirection == 1)) {
-    if (selectedDesktopIndex + GRID_COLS < desktopItemCount) { selectedDesktopIndex += GRID_COLS; desktopNeedsRedraw = true; }
-  }
-  else if (key.isEnter) {
+
+  if (key.isEnter) {
     openApplication(desktopItems[selectedDesktopIndex].name);
     desktopNeedsRedraw = true;
   }
@@ -361,11 +687,39 @@ void handleDesktopInput(ParsedKey key) {
   if (leftButton && !prevLeftButton) {
     if (showVirtualKeyboard && !vkbActive) handleVirtualKeyboardClick();
 
+    // ── Sayfalama Ok Butonları Tıklama Kontrolü (< ve >) ──
+    int totalPages = getTotalDesktopPages();
+    if ((desktopGridMode == 0 || desktopGridMode == 1) && totalPages > 1) {
+      int lbW = 16, lbH = 48;
+      int lbX = 2, lbY = (SCREEN_HEIGHT - lbH) / 2;
+      int rbX = SCREEN_WIDTH - lbW - 2, rbY = lbY, rbW = lbW, rbH = lbH;
+      if (mouseX >= 0 && mouseX <= lbX + lbW + 4 && mouseY >= lbY - 8 && mouseY <= lbY + lbH + 8) {
+        if (desktopPage > 0) {
+          desktopPage--;
+          selectedDesktopIndex = desktopPage * getItemsPerPage();
+          desktopNeedsRedraw = true;
+          return;
+        }
+      }
+      if (mouseX >= rbX - 4 && mouseX <= SCREEN_WIDTH && mouseY >= rbY - 8 && mouseY <= rbY + rbH + 8) {
+        if (desktopPage < totalPages - 1) {
+          desktopPage++;
+          selectedDesktopIndex = desktopPage * getItemsPerPage();
+          desktopNeedsRedraw = true;
+          return;
+        }
+      }
+    }
+
+    // ── Masaüstü İkonları Tıklama Kontrolü ──
     for (int i = 0; i < desktopItemCount; i++) {
       int ix, iy;
       getIconXY(i, ix, iy);
-      if (mouseX >= ix - 4 && mouseX <= ix + ICON_SIZE + 4 &&
-          mouseY >= iy - 4 && mouseY <= iy + ICON_SIZE + 14) {
+      if (ix < -50 || iy < -50) continue;
+      int w = (desktopGridMode == 1) ? 88 : ICON_SIZE;
+      int h = (desktopGridMode == 1) ? 58 : ICON_SIZE;
+      if (mouseX >= ix - 4 && mouseX <= ix + w + 4 &&
+          mouseY >= iy - 4 && mouseY <= iy + h + 14) {
         selectedDesktopIndex = i;
         openApplication(desktopItems[i].name);
         desktopNeedsRedraw = true;
@@ -386,15 +740,22 @@ void openApplication(String appName) {
   } else if (appName == "Settings") {
     enterMenu("Settings");
   } else if (appName == "WiFi") {
-    enterMenu("WiFi");
+    showEsdos = true;
+    currentApp = "esdos";
+    esdosCommand = "";
+    esdosNeedsRedraw = true;
+    staticBackgroundDrawn = false;
+    executeEsdosCommand("wifi scan");
   } else if (appName == "Logs") {
-    toggleSystemLogs();
+    int ww = min(560, SCREEN_WIDTH - 20);
+    int wh = min(400, SCREEN_HEIGHT - 35);
+    createWindow("Logs", "System Logs", (SCREEN_WIDTH - ww)/2, (SCREEN_HEIGHT - wh)/2, ww, wh);
   } else if (appName == "Term") {
     // EsDOS tam ekran
     showEsdos = true;
     currentApp = "esdos";
     esdosOutputCount = 0;
-    addEsdosOutput("=== EsDOS Shell v2.0 ===");
+    addEsdosOutput(ESDOS_SHELL_BANNER);
     addEsdosOutput("Merhaba! EyuScript icin 'run <dosya.eyu>' yazin.");
     addEsdosOutput("Komutlar: ls, cd, run, open, httpget, help, exit");
     addEsdosOutput("---");
@@ -404,39 +765,72 @@ void openApplication(String appName) {
   } else if (launchExternalApp(appName)) {
     // App launched by external plugin module
   } else if (appName == "Code") {
-
-
     // Eyuditor tam ekran — dosya seç (şimdilik yeni boş dosya)
     openEyuditor("/untitled.eyu");
   } else if (appName == "Files") {
     // Dosya yöneticisi tam ekran
     openFileManager();
   } else if (appName == "Info") {
-    createWindow("Info", "System Info", 20, 24, 360, 255);
+    int ww = min(520, SCREEN_WIDTH - 20);
+    int wh = min(360, SCREEN_HEIGHT - 35);
+    createWindow("Info", "System Info", (SCREEN_WIDTH - ww)/2, (SCREEN_HEIGHT - wh)/2, ww, wh);
+  } else if (appName == "System") {
+    int ww = min(600, SCREEN_WIDTH - 20);
+    int wh = min(420, SCREEN_HEIGHT - 35);
+    createWindow("System", "System Information", (SCREEN_WIDTH - ww)/2, (SCREEN_HEIGHT - wh)/2, ww, wh);
+  } else if (appName == "Mirror" || appName == "EyuMirror") {
+    int ww = min(560, SCREEN_WIDTH - 20);
+    int wh = min(400, SCREEN_HEIGHT - 35);
+    createWindow("Mirror", "EyuMirror", (SCREEN_WIDTH - ww)/2, (SCREEN_HEIGHT - wh)/2, ww, wh);
   } else if (appName == "Browser") {
-    webBrowserURL = "http://";
-    webBrowserContent = "";
-    createWindow("Browser", "Web Browser", 10, 24, 380, 260);
+    openWebBrowser();
   } else if (appName == "FTP") {
-    createWindow("FTP", "FTP Server", 30, 30, 340, 180);
+    int ww = min(400, SCREEN_WIDTH - 20);
+    int wh = min(220, SCREEN_HEIGHT - 35);
+    createWindow("FTP", "FTP Server", (SCREEN_WIDTH - ww)/2, (SCREEN_HEIGHT - wh)/2, ww, wh);
   } else if (appName == "Display") {
-    createWindow("Display", "Display Settings", 40, 40, 260, 180);
+    int ww = min(360, SCREEN_WIDTH - 20);
+    int wh = min(240, SCREEN_HEIGHT - 35);
+    createWindow("Display", "Display Settings", (SCREEN_WIDTH - ww)/2, (SCREEN_HEIGHT - wh)/2, ww, wh);
   } else if (appName == "Tasks") {
     taskManagerTabGlobal = 0;  // Always start on FreeRTOS tab
     createWindow("Tasks", "Task Manager", 2, 20, SCREEN_WIDTH - 4, SCREEN_HEIGHT - 22);
-
   } else if (appName == "Market") {
-    scanMarketScripts();
-    createWindow("Market", "EyuMarket", 40, 40, 300, 220);
+    extern void scanMarketScripts() __attribute__((weak));
+    if (scanMarketScripts) scanMarketScripts();
+    int ww = min(540, SCREEN_WIDTH - 20);
+    int wh = min(380, SCREEN_HEIGHT - 35);
+    createWindow("Market", "EyuMarket", (SCREEN_WIDTH - ww)/2, (SCREEN_HEIGHT - wh)/2, ww, wh);
   } else if (appName == "Services") {
-    createWindow("Services", "Services Management", 60, 60, 240, 150);
+    int ww = min(340, SCREEN_WIDTH - 20);
+    int wh = min(200, SCREEN_HEIGHT - 35);
+    createWindow("Services", "Services Management", (SCREEN_WIDTH - ww)/2, (SCREEN_HEIGHT - wh)/2, ww, wh);
   } else if (appName == "Doom") {
-    createWindow("Doom", "EyeDoom v1.0", 5, 24, 330, 240);
+    createWindow("Doom", EYEDOOM_FULL_NAME, max(2, (SCREEN_WIDTH - 330) / 2), max(STATUS_BAR_HEIGHT + 2, (SCREEN_HEIGHT - 240) / 2), 330, 240);
     extern void openDoom(String wadPath);
     openDoom(""); // Start engine
+  } else if (appName == "Retro") {
+    extern void openRetro(String romPath);
+    openRetro(""); // Start Retro Game Boy engine
   } else {
+    // SD kart üzerindeki .eyu betiği mi kontrol et
+    String sPath1 = "/" + appName + ".eyu";
+    String sPath2 = "/" + appName;
+    sPath2.toLowerCase();
+    sPath2 += ".eyu";
+    if (sdCardPresent && SD.exists(sPath1)) {
+      extern void runEyuScript(String fullPath);
+      runEyuScript(sPath1);
+      return;
+    } else if (sdCardPresent && SD.exists(sPath2)) {
+      extern void runEyuScript(String fullPath);
+      runEyuScript(sPath2);
+      return;
+    }
     // Diğer uygulamalar pencere olarak açılır
-    createWindow(appName, appName, 20 + (windowCount * 12), 24 + (windowCount * 12), 260, 180);
+    int ww = min(360, SCREEN_WIDTH - 20);
+    int wh = min(240, SCREEN_HEIGHT - 35);
+    createWindow(appName, appName, (SCREEN_WIDTH - ww)/2, (SCREEN_HEIGHT - wh)/2, ww, wh);
   }
   
   // App açılırken wallpaper temizlik bayrağını resetle ki dönüşte temizlesin
@@ -453,6 +847,13 @@ void createWindow(String appName, String title, int x, int y, int w, int h) {
   for (int i = 0; i < windowCount; i++) {
     if (strcmp(windows[i].appName, appName.c_str()) == 0) { focusWindow(i); return; }
   }
+
+  // Ekran sınırlarına güvenle sığdır
+  if (w > SCREEN_WIDTH - 4) w = max(100, SCREEN_WIDTH - 4);
+  if (h > SCREEN_HEIGHT - STATUS_BAR_HEIGHT - 4) h = max(80, SCREEN_HEIGHT - STATUS_BAR_HEIGHT - 4);
+  x = constrain(x, 0, max(0, SCREEN_WIDTH - w));
+  y = constrain(y, STATUS_BAR_HEIGHT, max(STATUS_BAR_HEIGHT, SCREEN_HEIGHT - h));
+
   strncpy(windows[windowCount].appName, appName.c_str(), 31);
   windows[windowCount].appName[31] = '\0';
   strncpy(windows[windowCount].title, title.c_str(), 31);
@@ -464,13 +865,20 @@ void createWindow(String appName, String title, int x, int y, int w, int h) {
   windows[windowCount].dirtyRect = false;
   windows[windowCount].focused = true; windows[windowCount].minimized = false; windows[windowCount].needsRedraw = true;
 
-  focusWindow(windowCount);
+  int newIdx = windowCount;
   windowCount++;
+  focusWindow(newIdx);
   desktopNeedsRedraw = true;
 }
 
 void closeWindow(int index) {
   if (index < 0 || index >= windowCount) return;
+  if (strcmp(windows[index].appName, "Browser") == 0) {
+    closeWebBrowser();
+  } else if (strcmp(windows[index].appName, "File Manager") == 0) {
+    closeFileManager();
+  }
+  onExternalAppClose(windows[index].appName);
   for (int i = index; i < windowCount - 1; i++) windows[i] = windows[i+1];
   windowCount--;
   if (windowCount > 0) focusWindow(windowCount - 1);

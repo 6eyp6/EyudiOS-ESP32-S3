@@ -83,8 +83,8 @@ If you want to install EyudiOS on your ESP32-S3 board without setting up a Platf
 | | MISO (Data Out) | **GPIO 13** | SPI Master In Slave Out |
 | **CH375B Storage (UART)** | CH375B TX $\rightarrow$ ESP RX | **GPIO 1** | USB Disk Read Signal |
 | | CH375B RX $\leftarrow$ ESP TX | **GPIO 2** | USB Disk Write Signal |
-| **USB Host Keyboard/Mouse (External)** | Serial1 RX (ESP RX) | **GPIO 3** | External USB Host MCU (TX) Input (Leonardo RX:8, TX:7) |
-| | Serial1 TX (ESP TX) | **GPIO 46** | External USB Host MCU (RX) Output |
+| **USB Host Keyboard/Mouse (External)** | Serial1 RX (ESP RX) | **GPIO 3** | External USB Host MCU (TX) Input (Leonardo TX1 / Pin 1) |
+| | Serial1 TX (ESP TX) | **GPIO 46** | External USB Host MCU (RX) Output (Leonardo RX1 / Pin 0) |
 | **USB Host Keyboard/Mouse (Native)** | USB D- (Data -) | **GPIO 19** | ESP32-S3 Native USB Host Signal |
 | | USB D+ (Data +) | **GPIO 20** | ESP32-S3 Native USB Host Signal |
 | **Power Management** | VBUS Enable | **GPIO 21** | 5V Power Switch for USB Port |
@@ -110,6 +110,7 @@ If you want to install EyudiOS on your ESP32-S3 board without setting up a Platf
 
 Language Selection: 🇬🇧 **English** | 🇹🇷 [Türkçe](README_TR.md)
 
+- 📘 **[docs/hardware_wiring.md](docs/hardware_wiring.md)** ([TR](docs/tr/hardware_wiring.md)) — **Step-by-Step Hardware & Pinout Wiring Handbook** (Minimal SD + EyuMirror → 3-Bit/8-Bit VGA DAC → USB OTG → I2S Audio → Full Expansion).
 - 📖 [docs/architecture.md](docs/architecture.md) ([TR](docs/tr/architecture.md)) — Core Architecture, Input Drivers & Task Map.
 - 🐚 [docs/esdos_reference.md](docs/esdos_reference.md) ([TR](docs/tr/esdos_reference.md)) — EsDOS Command Reference.
 - 📜 [docs/eyuscript_reference.md](docs/eyuscript_reference.md) ([TR](docs/tr/eyuscript_reference.md)) — EyuScript Language Reference.

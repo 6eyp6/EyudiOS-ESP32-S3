@@ -12,6 +12,9 @@ bool ftpRunning = false;
 static WiFiServer ftpCtrlServer(21);
 static WiFiServer ftpDataServer(50021); // Moved from 20 to 50021 to bypass privileged port checks (ports < 1024)
 
+#define MAX_FTP_CLIENTS 4
+static TaskHandle_t ftpClientTaskHandles[MAX_FTP_CLIENTS] = { NULL };
+
 // ── Yardımcı: tek satır gönder ─────────────────────────────
 static void ftpSend(WiFiClient& c, const char* msg) {
   c.print(msg); c.print("\r\n");
@@ -36,7 +39,7 @@ static void ftpClientTask(void* pv) {
   auto readLine = [&](char* dst, int maxLen) -> int {
     int idx = 0;
     unsigned long t0 = millis();
-    while (millis() - t0 < 15000) {
+    while (millis() - t0 < 60000) { // 15s -> 60s timeout for control channel
       if (!ctrl.connected()) break;
       if (ctrl.available()) {
         char c = ctrl.read();
@@ -60,7 +63,7 @@ static void ftpClientTask(void* pv) {
     } else {
       // PASV modu: istemci bize bağlandı
       unsigned long t0 = millis();
-      while (!ftpDataServer.hasClient() && millis() - t0 < 5000) vTaskDelay(10);
+      while (!ftpDataServer.hasClient() && millis() - t0 < 10000) vTaskDelay(10);
       if (!ftpDataServer.hasClient()) { ftpSend(ctrl, "425 Can't open data connection"); return false; }
       dataConn = ftpDataServer.accept();
     }
@@ -321,7 +324,16 @@ static void ftpListenerTask(void*) {
 
     if (ftpCtrlServer.hasClient()) {
       WiFiClient* pClient = new WiFiClient(ftpCtrlServer.accept());
-      xTaskCreatePinnedToCore(ftpClientTask, "ftp_cli", 8192, pClient, 1, NULL, 0);
+      TaskHandle_t h = NULL;
+      xTaskCreatePinnedToCore(ftpClientTask, "ftp_cli", 6144, pClient, 1, &h, 0);
+      if (h) {
+        for (int i = 0; i < MAX_FTP_CLIENTS; i++) {
+          if (ftpClientTaskHandles[i] == NULL) {
+            ftpClientTaskHandles[i] = h;
+            break;
+          }
+        }
+      }
     }
     vTaskDelay(pdMS_TO_TICKS(100));
   }
@@ -343,27 +355,57 @@ void startFtpServer() {
     return;
   }
 
-  // ⚡ Bluetooth'un o anki durumunu yedekle
+  // ⚡ Bluetooth'un o anki durumunu yedekle ve KAPAT
+  // CRITICAL: ESP-IDF kuralı: Wi-Fi ve Bluetooth ikisi birden açıkken WIFI_PS_NONE yapılması assert/panic fırlatır!
+  // Önce Bluetooth kapatılmalıdır!
   btWasActiveBeforeFtp = btServiceActive;
   if (btServiceActive) {
-    logToFile("[FTP] Hız için Bluetooth kapatılıyor...");
+    logToFile("[FTP] Hiz icin Bluetooth kapatiliyor...");
     toggleBluetoothService(false);
+    vTaskDelay(pdMS_TO_TICKS(100)); // Bluetooth'un kapanması için bekle
   }
+
+  // ⚡ Bluetooth tamamen kapandıktan sonra Wi-Fi Power Save Kapat
+  esp_wifi_set_ps(WIFI_PS_NONE);
 
   ftpRunning = true;
   xTaskCreatePinnedToCore(ftpListenerTask, "ftp_srv", 8192, NULL, 1, &ftpListenerHandle, 0);
   logToFile("[FTP] Sunucu baslatildi ok.");
-  Serial.printf("[FTP-INFO] Sunucu IP: %s | Port: 21\n", WiFi.localIP().toString().c_str());
+  char ftpBuf[128];
+  snprintf(ftpBuf, sizeof(ftpBuf), "[FTP-INFO] Sunucu IP: %s | Port: 21", WiFi.localIP().toString().c_str());
+  logToFile(String(ftpBuf));
 }
 
 void stopFtpServer() {
   ftpRunning = false;
-  logToFile("[FTP] Sunucu durduruldu");
+  logToFile("[FTP] Sunucu durduruluyor ve tüm RAM/Tasklar temizleniyor...");
+
+  // 🛡️ 1. Tüm aktif FTP istemci görevlerini (ftp_cli) anında öldür ve RAM'lerini kurtar
+  for (int i = 0; i < MAX_FTP_CLIENTS; i++) {
+    if (ftpClientTaskHandles[i] != NULL) {
+      vTaskDelete(ftpClientTaskHandles[i]);
+      ftpClientTaskHandles[i] = NULL;
+    }
+  }
+
+  // 🛡️ 2. Ana FTP sunucu dinleyici görevini (ftp_srv) öldür
+  if (ftpListenerHandle != NULL) {
+    vTaskDelete(ftpListenerHandle);
+    ftpListenerHandle = NULL;
+  }
+
+  ftpCtrlServer.stop();
+  ftpDataServer.stop();
+
+  // ⚡ Bluetooth tekrar açılmadan ÖNCE Wi-Fi Power Save (Modem Sleep) modunu tekrar etkinleştir!
+  esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
+  vTaskDelay(pdMS_TO_TICKS(50));
 
   // ⚡ Eğer Bluetooth daha önce açıksa geri yükle
   if (btWasActiveBeforeFtp) {
-    logToFile("[FTP] Bluetooth geri yükleniyor...");
+    logToFile("[FTP] Bluetooth geri yukleniyor...");
     toggleBluetoothService(true);
     btWasActiveBeforeFtp = false;
   }
+  logToFile("[FTP] Tum FTP servisleri ve RAM temizlendi! ✅");
 }

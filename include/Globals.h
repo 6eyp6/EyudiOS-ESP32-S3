@@ -2,9 +2,50 @@
 #define GLOBALS_H
 
 #include "SystemConfig.h"
+#include "LogService.h"
+#include "UdpLogService.h"
+#include "app_api.h"
+#include "WebBrowser.h"
+#include "FileManager.h"
 #include "usb/usb_host.h"
 #include <VGA.h>
 #include <GfxWrapper.h>
+#include <Fonts/Audiowide_TR_12pt.h>
+
+// ============================================================
+// === SYSTEM & APPLICATION VERSION DEFINITIONS ===
+// ============================================================
+// Sistem ve uygulama surumleri tek merkezden buradan yonetilir.
+#define EYUDIOS_NAME             "EyudiOS"
+#define EYUDIOS_SHORT_NAME       "EyudiOS S3"
+#define EYUDIOS_EDITION          "EyudiOS S3 Edition"
+#define EYUDIOS_VERSION          "v2.5"
+#define EYUDIOS_HTTP_VERSION     "2.5"
+#define EYUDIOS_FULL_VERSION     EYUDIOS_EDITION " " EYUDIOS_VERSION
+#define EYUDIOS_USER_AGENT       EYUDIOS_NAME "/" EYUDIOS_HTTP_VERSION " (ESP32-S3)"
+#define EYUDIOS_USER_AGENT_SHORT EYUDIOS_NAME "/" EYUDIOS_HTTP_VERSION
+#define EYUDIOS_BROWSER_UA       "Mozilla/5.0 (" EYUDIOS_NAME "/" EYUDIOS_HTTP_VERSION "; ESP32-S3)"
+
+#define ESDOS_VERSION            "v2.1"
+#define ESDOS_FULL_NAME          "EsDOS " ESDOS_VERSION
+#define ESDOS_SHELL_BANNER       "=== EsDOS Shell " ESDOS_VERSION " ==="
+
+#define EYUSCRIPT_VERSION        "TURBO v3.5"
+#define EYUSCRIPT_FULL_NAME      "EyuScript " EYUSCRIPT_VERSION
+
+#define EYUMIRROR_VERSION        "v2.0"
+#define EYUMIRROR_FULL_NAME      "EyuMirror " EYUMIRROR_VERSION
+
+#define WEBBROWSER_VERSION       "v2.0"
+#define WEBBROWSER_FULL_NAME     EYUDIOS_NAME " Web Browser " WEBBROWSER_VERSION
+
+#define FILEMANAGER_VERSION      "v2.0"
+#define FILEMANAGER_FULL_NAME    "File Manager " FILEMANAGER_VERSION
+
+#define EYEDOOM_VERSION          "v1.0"
+#define EYEDOOM_FULL_NAME        "EyeDoom " EYEDOOM_VERSION
+
+#define USB_DRIVER_VERSION       "v4.7"
 
 // ============================================================
 // === DATA STRUCTURES ===
@@ -76,12 +117,13 @@ enum OpCode : uint8_t {
   OP_BUTTON, OP_PROGRESSBAR, OP_GETMOUSE, OP_GETSCREEN, OP_GETKEY,
   OP_WIFIBEGIN, OP_WIFIDISCONNECT, OP_WIFISTATUS,
   OP_GETIP, OP_GETMAC, OP_GETGW, OP_PING,
+  OP_UDPSEND, OP_UDPLOG, OP_UDPBEGIN,
   OP_FILEREAD, OP_FILEWRITE, OP_FILEAPPEND, OP_FILESIZE, OP_FILECOPY, OP_FILEFIND,
   OP_PINMODE, OP_DIGITALWRITE, OP_DIGITALREAD, OP_ANALOGREAD,
   OP_ARRAY, OP_ASET, OP_AGET, OP_ALEN, OP_ASET2D, OP_AGET2D,
   OP_IPC, OP_PROFILE, OP_FLOOR, OP_CEIL,
   OP_FDEF, OP_FEND, OP_SETTEXT, OP_EXIT,
-  OP_LOADSPRITE, OP_DRAWSPRITE,
+  OP_LOADSPRITE, OP_DRAWSPRITE, OP_SHADOW, OP_CURSOR,
   OP_ISKEYDOWN, OP_LASTKEY, OP_GETKEYEVENT,
   OP_GETGAMEPAD, OP_GETGAMEPADANALOG,
   // ── TURBO Register Opcodes (register-tabanlı, string pool yok) ──
@@ -96,6 +138,13 @@ enum OpCode : uint8_t {
   OP_RSETCOLOR,// themeAccent = RGB(R[p1], R[p2], R[p3])
   OP_RGET_IND, // R[p1] = R[R[p2]]
   OP_RSET_IND, // R[R[p1]] = R[p2]
+  // ── Evrensel I2C & SPI Donanim Protokolleri ──
+  OP_I2C_BEGIN, OP_I2C_WRITE, OP_I2C_WRITE16,
+  OP_I2C_READ, OP_I2C_READ_S16, OP_I2C_READ_S16LE,
+  OP_I2C_READ_U16, OP_I2C_READ_U16LE, OP_I2C_READ_U8, OP_I2C_SCAN,
+  OP_SPI_BEGIN, OP_SPI_SELECT, OP_SPI_DESELECT,
+  OP_SPI_TRANSFER, OP_SPI_WRITE, OP_SPI_READ,
+  OP_LOCAL,
   OP_NOP = 254,
   OP_UNKNOWN = 255
 };
@@ -197,6 +246,8 @@ struct ScriptValue {
   ScriptValue(int32_t v) { type = VAL_INT; data.iVal = v; sVal = ""; }
   ScriptValue(float v) { type = VAL_FLOAT; data.fVal = v; sVal = ""; }
   ScriptValue(double v) { type = VAL_FLOAT; data.fVal = (float)v; sVal = ""; }
+  ScriptValue(const String& v) { type = VAL_STRING; sVal = v; }
+  ScriptValue(const char* v) { type = VAL_STRING; sVal = v; }
   void setInt(int32_t v) { type = VAL_INT; data.iVal = v; sVal = ""; }
   void setFloat(float v) { type = VAL_FLOAT; data.fVal = v; sVal = ""; }
   void setString(const String& v) { type = VAL_STRING; sVal = v; }
@@ -232,8 +283,8 @@ struct ScriptValue {
 };
 
 // ── EyuScript Array ────────────────────────────────────────
-#define MAX_SCRIPT_ARRAYS 16
-#define MAX_ARRAY_SIZE    128
+#define MAX_SCRIPT_ARRAYS 128
+#define MAX_ARRAY_SIZE    1024
 struct ScriptArray {
   char name[24];
   ScriptValue values[MAX_ARRAY_SIZE];
@@ -272,6 +323,7 @@ String audioStatus();
 
 // ── Rendering ──────────────────────────────────────────────
 void renderBMP(const char* filename, int x, int y, bool internalCall = false);
+void drawEmbeddedBootLogo(int x, int y);
 
 
 // ── Theme / Wallpaper ──────────────────────────────────────
@@ -312,17 +364,250 @@ inline ScriptValue getScriptVariable(const String& name) { return getScriptVaria
 
 // System Settings
 extern int buzzerPin;
+extern int sdMode;          // 0: SPI, 1: SDMMC 1-Bit, 2: SDMMC 4-Bit
+extern uint32_t sdFrequency; // e.g. 20000000 (20MHz)
+extern int vgaBitMode;      // 3 or 8
+extern int audioPin;        // Default: 18
+extern bool mirrorAutoStart;     // EyuMirror açılışta otomatik başlasın mı (Genel/Eski)
+extern bool mirrorAutoStartUart; // EyuMirror UART açılışta otomatik başlasın mı
+extern bool mirrorAutoStartTcp;  // EyuMirror TCP açılışta otomatik başlasın mı
+extern uint16_t mirrorTcpPort;   // EyuMirror TCP portu (varsayılan: 8092)
+
+extern int sdPinCS, sdPinSCK, sdPinMOSI, sdPinMISO, sdPinD1, sdPinD2;
+extern int vgaRedPins[3], vgaGreenPins[3], vgaBluePins[2], vgaHSyncPin, vgaVSyncPin;
+
 void saveSettings();
 void loadSettings();
+void resetWallpaperClear();
 float getChipTemperature(); // From Applications.cpp
 
 // ============================================================
 // === CLASSES ===
 // ============================================================
+// Forward declarations for SIMD acceleration
+void simd_memcpy_128(void* dst, const void* src, size_t bytes);
+void simd_memset_128(void* dst, uint8_t val, size_t bytes);
+void blendRectShadow50(int16_t x, int16_t y, int16_t w, int16_t h);
+
 class S3VGAWrapper : public GfxWrapper<VGA> {
+private:
+  uint8_t utf8_state = 0;
 public:
   S3VGAWrapper(VGA &v) : GfxWrapper<VGA>(v, SCREEN_WIDTH, SCREEN_HEIGHT) {}
+
+  void rawWriteChar(uint8_t c) {
+    if (!gfxFont) { // Standart 6x8 GLCD fontu
+      if (c == '\n') {
+        cursor_x = 0;
+        cursor_y += textsize_y * 8;
+      } else if (c != '\r') {
+        if (wrap && ((cursor_x + textsize_x * 6) > _width)) {
+          cursor_x = 0;
+          cursor_y += textsize_y * 8;
+        }
+        drawChar(cursor_x, cursor_y, c, textcolor, textbgcolor, textsize_x, textsize_y);
+        cursor_x += textsize_x * 6;
+      }
+    } else { // Özel font (Audiowide vb.)
+      if (c == '\n') {
+        cursor_x = 0;
+        cursor_y += (int16_t)textsize_y * (uint8_t)pgm_read_byte(&gfxFont->yAdvance);
+      } else if (c != '\r') {
+        uint8_t first = pgm_read_byte(&gfxFont->first);
+        if ((c >= first) && (c <= (uint8_t)pgm_read_byte(&gfxFont->last))) {
+          GFXglyph *glyph = gfxFont->glyph + (c - first);
+          uint8_t w = pgm_read_byte(&glyph->width), h = pgm_read_byte(&glyph->height);
+          if ((w > 0) && (h > 0)) {
+            int16_t xo = (int8_t)pgm_read_byte(&glyph->xOffset);
+            if (wrap && ((cursor_x + textsize_x * (xo + w)) > _width)) {
+              cursor_x = 0;
+              cursor_y += (int16_t)textsize_y * (uint8_t)pgm_read_byte(&gfxFont->yAdvance);
+            }
+            drawChar(cursor_x, cursor_y, c, textcolor, textbgcolor, textsize_x, textsize_y);
+          }
+          cursor_x += (uint8_t)pgm_read_byte(&glyph->xAdvance) * (int16_t)textsize_x;
+        }
+      }
+    }
+  }
+
+  virtual size_t write(uint8_t c) override {
+    if (utf8_state == 0) {
+      if (c < 0x80) {
+        rawWriteChar(c);
+        return 1;
+      } else if (c == 0xC3 || c == 0xC4 || c == 0xC5) {
+        utf8_state = c;
+        return 1;
+      } else {
+        rawWriteChar(c);
+        return 1;
+      }
+    } else {
+      uint8_t lead = utf8_state;
+      utf8_state = 0;
+      if (c >= 0x80) {
+        if (lead == 0xC3) {
+          rawWriteChar(c + 0x40); // ç, Ç, ö, Ö, ü, Ü
+          return 1;
+        } else if (lead == 0xC4) {
+          if (c == 0x9F)      { rawWriteChar(0xF0); return 1; } // ğ
+          else if (c == 0x9E) { rawWriteChar(0xD0); return 1; } // Ğ
+          else if (c == 0xB1) { rawWriteChar(0xFD); return 1; } // ı
+          else if (c == 0xB0) { rawWriteChar(0xDD); return 1; } // İ
+        } else if (lead == 0xC5) {
+          if (c == 0x9F)      { rawWriteChar(0xFE); return 1; } // ş
+          else if (c == 0x9E) { rawWriteChar(0xDE); return 1; } // Ş
+        }
+      }
+      rawWriteChar(lead);
+      rawWriteChar(c);
+      return 1;
+    }
+  }
+
+  virtual size_t write(const uint8_t *buffer, size_t size) override {
+    size_t n = 0;
+    while (size--) {
+      if (write(*buffer++)) n++;
+      else break;
+    }
+    return n;
+  }
+
+  void setTextSize(uint8_t s) {
+    if (s >= 2) {
+      Adafruit_GFX::setTextSize(s - 1);
+      Adafruit_GFX::setFont(&Audiowide_TR_12pt);
+    } else {
+      Adafruit_GFX::setTextSize(1);
+      Adafruit_GFX::setFont(NULL);
+    }
+  }
+
+  void setTextSize(uint8_t sx, uint8_t sy) {
+    if (sx >= 2 || sy >= 2) {
+      Adafruit_GFX::setTextSize(sx > 1 ? sx - 1 : 1, sy > 1 ? sy - 1 : 1);
+      Adafruit_GFX::setFont(&Audiowide_TR_12pt);
+    } else {
+      Adafruit_GFX::setTextSize(1, 1);
+      Adafruit_GFX::setFont(NULL);
+    }
+  }
+
+  static inline uint8_t colorTo8Bit(uint16_t color) {
+    return ((color >> 13) & 0x07) | ((color >> 5) & 0x38) | ((color & 0x18) << 3);
+  }
+
+  static inline uint16_t colorTo16Bit(uint16_t color) {
+    return ((color >> 11) & 0x1F) | (color & 0x07E0) | ((color & 0x1F) << 11);
+  }
+
+  virtual void drawPixel(int16_t x, int16_t y, uint16_t color) override {
+    if ((uint16_t)x >= (uint16_t)_width || (uint16_t)y >= (uint16_t)_height || !base.dmaBuffer) return;
+    if (base.bits == 8) {
+      uint8_t *line = base.dmaBuffer->getLineAddr8(y, base.backBuffer);
+      if (line) line[x] = colorTo8Bit(color);
+    } else if (base.bits == 16) {
+      uint16_t *line = base.dmaBuffer->getLineAddr16(y, base.backBuffer);
+      if (line) line[x] = colorTo16Bit(color);
+    }
+  }
+
+  virtual void drawFastHLine(int16_t x, int16_t y, int16_t w, uint16_t color) override {
+    if (y < 0 || y >= _height || x >= _width || w <= 0 || !base.dmaBuffer) return;
+    if (x < 0) { w += x; x = 0; }
+    if (x + w > _width) w = _width - x;
+    if (w <= 0) return;
+
+    if (base.bits == 8) {
+      uint8_t c8 = colorTo8Bit(color);
+      uint8_t *line = base.dmaBuffer->getLineAddr8(y, base.backBuffer);
+      if (line) simd_memset_128(&line[x], c8, w);
+    } else if (base.bits == 16) {
+      uint16_t c16 = colorTo16Bit(color);
+      uint32_t c32 = ((uint32_t)c16 << 16) | c16;
+      uint16_t *line = base.dmaBuffer->getLineAddr16(y, base.backBuffer);
+      if (line) {
+        int16_t start = x;
+        int16_t end = x + w;
+        if ((start & 1) && start < end) line[start++] = c16;
+        uint32_t *p32 = (uint32_t*)&line[start];
+        while (start + 2 <= end) {
+          *p32++ = c32;
+          start += 2;
+        }
+        if (start < end) line[start] = c16;
+      }
+    }
+  }
+
+  virtual void drawFastVLine(int16_t x, int16_t y, int16_t h, uint16_t color) override {
+    if (x < 0 || x >= _width || y >= _height || h <= 0 || !base.dmaBuffer) return;
+    if (y < 0) { h += y; y = 0; }
+    if (y + h > _height) h = _height - y;
+    if (h <= 0) return;
+
+    if (base.bits == 8) {
+      uint8_t c8 = colorTo8Bit(color);
+      for (int16_t i = 0; i < h; i++) {
+        uint8_t *line = base.dmaBuffer->getLineAddr8(y + i, base.backBuffer);
+        if (line) line[x] = c8;
+      }
+    } else if (base.bits == 16) {
+      uint16_t c16 = colorTo16Bit(color);
+      for (int16_t i = 0; i < h; i++) {
+        uint16_t *line = base.dmaBuffer->getLineAddr16(y + i, base.backBuffer);
+        if (line) line[x] = c16;
+      }
+    }
+  }
+
+  virtual void fillRect(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t color) override {
+    if (x >= _width || y >= _height || w <= 0 || h <= 0 || !base.dmaBuffer) return;
+    if (x < 0) { w += x; x = 0; }
+    if (y < 0) { h += y; y = 0; }
+    if (x + w > _width) w = _width - x;
+    if (y + h > _height) h = _height - y;
+    if (w <= 0 || h <= 0) return;
+
+    if (base.bits == 8) {
+      uint8_t c8 = colorTo8Bit(color);
+      for (int16_t row = 0; row < h; row++) {
+        uint8_t *line = base.dmaBuffer->getLineAddr8(y + row, base.backBuffer);
+        if (line) simd_memset_128(&line[x], c8, w);
+      }
+    } else if (base.bits == 16) {
+      uint16_t c16 = colorTo16Bit(color);
+      uint32_t c32 = ((uint32_t)c16 << 16) | c16;
+      for (int16_t row = 0; row < h; row++) {
+        uint16_t *line = base.dmaBuffer->getLineAddr16(y + row, base.backBuffer);
+        if (line) {
+          int16_t start = x;
+          int16_t end = x + w;
+          if ((start & 1) && start < end) line[start++] = c16;
+          uint32_t *p32 = (uint32_t*)&line[start];
+          while (start + 2 <= end) {
+            *p32++ = c32;
+            start += 2;
+          }
+          if (start < end) line[start] = c16;
+        }
+      }
+    }
+  }
+
+  virtual void fillScreen(uint16_t color) override {
+    fillRect(0, 0, _width, _height, color);
+  }
+
+  void drawChar(int16_t x, int16_t y, unsigned char c, uint16_t color, uint16_t bg, uint8_t size_x, uint8_t size_y);
+  void drawChar(int16_t x, int16_t y, unsigned char c, uint16_t color, uint16_t bg, uint8_t size) {
+    drawChar(x, y, c, color, bg, size, size);
+  }
+
   bool init(const Mode &m, int rPin, int gPin, int bPin, int hsPin, int vsPin);
+  bool init8Bit(const Mode &m, const int rPins[3], const int gPins[3], const int bPins[2], int hsPin, int vsPin);
   void show() { base.show(); }
   void clear(uint16_t color = 0);
   void setFont(const GFXfont *f = NULL) { Adafruit_GFX::setFont(f); }
@@ -339,13 +624,17 @@ extern Adafruit_NeoPixel statusLED;
 extern SemaphoreHandle_t systemMutex;   // UI / framebuffer lock
 extern SemaphoreHandle_t sdMutex;       // SD kart & HTTP lock
 
-extern volatile int usb_mouse_dx, usb_mouse_dy;
+extern volatile int usb_mouse_dx, usb_mouse_dy, usb_mouse_wheel;
 extern volatile bool usb_left_button, usb_right_button, usb_middle_button;
+extern volatile int doom_mouse_dx, doom_mouse_dy;
+extern volatile uint8_t doom_mouse_buttons;
 extern volatile bool usb_keyboard_data_available;
 extern String usb_keyboard_buffer;
 
-extern DesktopItem desktopItems[16];
+extern DesktopItem desktopItems[36];
 extern int desktopItemCount;
+void addDesktopScript(const String &appName, const String &filePath);
+void refreshDesktopScripts();
 extern int selectedDesktopIndex;
 extern int firstDisplayedIndex;
 extern int firstDisplayedRow;
@@ -408,11 +697,17 @@ extern bool btAutoConnect;
 extern String wifiSSID, wifiPassword;
 extern bool ftpRunning;
 extern bool ftpDebugMode; // Yeni: EsDOS log takibi icin
-extern bool debugMode;    // Tek bir yerden tum derinlemesine Serial loglarini yonetir
+
+extern int logMode;       // 0: RAM/Web, 1: SD, 2: UDP, 3: BOTH
+extern uint16_t udpLogPort;
+extern bool udpLogServiceRunning;
 void logDebug(const String &msg);
 void logDebugf(const char *fmt, ...);
+String getPsramLogsFormatted();
 void startFtpServer();
 void stopFtpServer();
+void startUdpLogService();
+void stopUdpLogService();
 
 // --- FTP / Browser ---
 extern String webBrowserURL;
@@ -421,6 +716,16 @@ extern String webBrowserStatus;  // loading animation status text
 extern int webBrowserScrollY;
 extern bool webBrowserLoading;
 void webBrowserLoad(String url);
+
+// ============================================================
+// === SİSTEM VE DONANIM BAŞLATMA KONTROL BAYRAKLARI ===
+// ============================================================
+extern bool enableSDCardInit;       // SD Kart otomatik başlatma kontrolü (Varsayılan: true)
+extern bool enableWiFiAutoConnect;  // Otomatik WiFi bağlantısı kontrolü (Varsayılan: true)
+extern bool enableBluetoothHost;    // Bluetooth host & servisleri başlatma kontrolü (Varsayılan: false -> 45KB Dahili SRAM Tasarrufu)
+extern bool btMemoryReleased;       // Bluetooth SRAM'den kalıcı serbest bırakıldı mı bayrağı
+extern bool enableGSODOnNoStorage;  // Depolama olmama durumunda Mavi Ekran (GSOD) açma (Varsayılan: false)
+extern bool enableSramReports;      // RAM ve Task haritası raporlaması (Varsayılan: false)
 
 extern String currentSSID, currentPassword;
 
@@ -461,7 +766,7 @@ extern String renamingFileName;
 extern String renamingInput;
 extern bool renamingActive;
 
-#define MAX_SCRIPT_VARS 128
+#define MAX_SCRIPT_VARS 1024
 extern volatile bool runningScript;
 extern ScriptValue* scriptVariables;
 extern String* scriptVarNames;
@@ -515,9 +820,15 @@ extern volatile bool    keyEventAvailable;   // Yeni bir KD/KU olayı geldi mi?
 extern uint8_t* wallpaperBuffer;             // PSRAM wallpaper cache (400x300)
 extern bool wallpaperBufferLoaded;
 extern volatile bool bmpPreviewActive;
+extern volatile bool viewerExitRequested;
+extern volatile bool viewerPauseToggleRequested;
+void pumpBlockingViewerInputs(bool sendMirrorFrame = true);
 extern volatile bool systemInErrorState;
+extern bool bootComplete;
 extern String gsodTitle;
 extern String gsodMessage;
+extern String gsodCodeLine;
+extern int gsodErrorLineNum;
 extern volatile bool gsodPending;
 
 // ── Input Driver Handshake ──────────────────────────────────
@@ -534,10 +845,10 @@ extern int16_t gamepadAnalog[2][4];
 
 extern JsonDocument lastJson;
 
-#define MAX_SCRIPT_LINES 400
+#define MAX_SCRIPT_LINES 4000
 #define MAX_SCRIPT_LINE_LEN 256
-#define MAX_LABELS       40
-#define STRING_POOL_SIZE 8192
+#define MAX_LABELS       256
+#define STRING_POOL_SIZE 65536
 // Moving script lines to PSRAM to save internal RAM
 extern char (*scriptLines)[MAX_SCRIPT_LINE_LEN];
 extern Instruction* scriptProgram;
@@ -551,8 +862,8 @@ extern ScriptLabel* scriptLabels;
 extern int scriptLabelCount;
 extern int scriptErrorLine;
 
-#define MAX_FUNCTIONS    32
-#define MAX_EVENTS       8
+#define MAX_FUNCTIONS    128
+#define MAX_EVENTS       16
 extern ScriptFunction* scriptFunctions;
 extern int scriptFunctionCount;
 extern ScriptEvent scriptEvents[MAX_EVENTS];
@@ -561,20 +872,21 @@ extern int scriptEventCount;
 const char* getPooledString(int offset);
 int addToStringPool(const char* s);
 
-// ── Stack-based GOSUB (8 seviye) ──────────────────────────
-#define MAX_GOSUB_DEPTH  8
+// ── Stack-based GOSUB (32 seviye) ──────────────────────────
+#define MAX_GOSUB_DEPTH  32
 extern int gosubStack[MAX_GOSUB_DEPTH];
 extern int gosubTop;
 
 
-#define MAX_LOOP_DEPTH 8
+#define MAX_LOOP_DEPTH 32
 extern LoopInfo loopStack[MAX_LOOP_DEPTH];
 extern int loopStackTop;
 
 extern bool showEsdos;
 extern String esdosCommand;
 extern int esdosCursorPos;
-extern String esdosOutput[15];
+#define MAX_ESDOS_OUTPUT 40
+extern String esdosOutput[MAX_ESDOS_OUTPUT];
 extern int esdosOutputCount;
 extern String esdosCurrentPath;
 void addEsdosOutput(String line);
@@ -611,16 +923,21 @@ extern int eyuditorFirstVisibleRow;
 extern bool eyuditorNeedsRedraw;
 extern bool eyuditorSaveAsActive;
 extern char eyuSaveAsName[EYU_MAX_COLS + 1];
+extern bool eyuditorWordWrap;
+
+#define MAX_MARKET_ITEMS 50
 
 // --- EyuMarket ---
-extern String marketScripts[30];
-extern String marketDescs[30];
-extern String marketUrls[30];
-extern String marketFiles[30];
+extern String* marketScripts;
+extern String* marketDescs;
+extern String* marketUrls;
+extern String* marketFiles;
+extern String* marketTypes;
 extern int marketScriptCount;
 extern int marketHoverIdx;
 extern int marketSelection;
 extern int marketScrollOffset;
+extern int marketActiveTab; // 0 = Tümü, 1 = Uygulamalar (Apps), 2 = Kütüphaneler (Libs)
 
 // Task Handles
 extern TaskHandle_t scriptTaskHandle;
@@ -637,37 +954,6 @@ extern bool vkbActive;
 extern String vkbCallbackType;
 extern String vkbCallbackParam;
 
-// --- Eyudio System App ---
-struct EyudioRoom {
-    String roomId;
-    String roomName;
-    String roomType; // "notes", "private", "group"
-    String peerUid;
-    String peerIp;
-    int unreadCount;
-    String lastMessagePreview;
-    uint32_t lastTimestamp;
-};
-
-extern bool showEyudio;
-extern int eyudioActiveTab; // 0: Sohbet & Odalar, 1: Eşleşme (QR)
-extern bool eyudioFullscreenQR;
-extern String eyudioSelectedChatId;
-extern String eyudioReplyToPostId;
-extern String eyudioEditingPostId;
-extern String eyudioPeerIP;
-extern bool eyudioIsTransferring;
-extern int eyudioTransferProgress;
-extern String eyudioTransferStatus;
-
-extern std::vector<EyudioRoom> eyudioRooms;
-extern int eyudioActiveRoomIndex;
-void loadSessionRooms();
-
-
-
-
-
 // ============================================================
 // === FUNCTION PROTOYPES ===
 // ============================================================
@@ -679,6 +965,11 @@ void showStartupPhase(const char* phaseName, uint32_t color);
 void drawRect(int x, int y, int width, int height, uint16_t color);
 void drawCursor();
 void clearCursorArea();
+void invalidateCursorBackups();
+void restoreDesktopRect(int16_t rx, int16_t ry, int16_t rw, int16_t rh);
+void simd_memcpy_128(void* dst, const void* src, size_t bytes);
+void simd_memset_128(void* dst, uint8_t val, size_t bytes);
+void blendRectShadow50(int16_t x, int16_t y, int16_t w, int16_t h);
 
 // Input
 void initUSBHost();
@@ -727,18 +1018,12 @@ void addSystemLog(String message);
 void toggleSystemLogs();
 void drawSystemLogs();
 void handleSystemLogsInput(ParsedKey key);
+void drawLogsWindow(Window &w);
+void handleLogsWindowInput(ParsedKey key);
+extern int logsScrollOffset;
 
-// File Manager
-void openFileManager();
-void scanFiles();
-void editFile(String fileName);
+// File Manager (core prototypes live in FileManager.h)
 void saveFile(String filePath);
-void showFileMetadata(String fileName);
-void deleteFile(String fileName);
-void renameFile(String oldName, String newName);
-void copyFile(String sourceName, String destPath);
-void moveFile(String sourceName, String destPath);
-void handleFileManagerInputKey(ParsedKey key);
 
 // Esdos
 void executeEsdosCommand(String cmd);
@@ -776,7 +1061,8 @@ void drawMenu();
 void drawVirtualKeyboard();
 void drawSystemMonitor();
 void drawTaskManager();
-extern int taskManagerTabGlobal; // 0=FreeRTOS 1=BG Scripts
+extern int taskManagerTabGlobal; // 0=Tasks, 1=Memory, 2=Modules, 3=Scripts
+extern int taskManagerScrollOffset;
 void drawSettings();
 void drawFileManager();
 void drawDisplaySettings();
@@ -844,6 +1130,11 @@ void openDoom(String wadPath = "");
 void closeDoom();
 void renderDoomFrame();
 void handleDoomInput(ParsedKey key);
+
+// Retro Engine (Game Boy & Retro Emulators)
+extern volatile bool showRetro;
+void openRetro(String romPath = "");
+void closeRetro();
 
 #endif
 

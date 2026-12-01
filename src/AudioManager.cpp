@@ -7,8 +7,10 @@
 //   DOUT  → GPIO 18
 // ============================================================
 #include "Globals.h"
+#include "EyuFS.h"
 #include <Audio.h>
 #include "driver/i2s.h"
+#include "esp_timer.h"
 
 // Pin tanimlamalari
 #define AUDIO_I2S_BCLK  17
@@ -39,19 +41,23 @@ static void audioLoopTask(void*) {
 }
 
 // ── Callback'ler ───────────────────────────────────────────
-void audio_info(const char *info) { Serial.printf("[AUDIO] %s\n", info); }
+void audio_info(const char *info) {
+  char buf[256];
+  snprintf(buf, sizeof(buf), "[AUDIO] %s", info);
+  logToFile(String(buf));
+}
 void audio_eof_mp3(const char *info){ audioPlaying = false; audioCurrentFile = ""; }
 
 void audio_showstation(const char *info) {
   String msg = "[AUDIO] icy-name: " + String(info);
-  Serial.println(msg);
+  logToFile(msg);
   addEsdosOutput(msg);
   setScriptVariableByName("radio_station", String(info));
 }
 
 void audio_showstreamtitle(const char *info) {
   String msg = "[AUDIO] StreamTitle: " + String(info);
-  Serial.println(msg);
+  logToFile(msg);
   addEsdosOutput(msg);
   setScriptVariableByName("radio_title", String(info));
 }
@@ -64,9 +70,11 @@ void initAudio() {
   if (xSemaphoreTake(audioMutex, pdMS_TO_TICKS(2000)) == pdTRUE) {
     if (!audioObj) {
       uint32_t freeSram = heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
-      Serial.printf("[AUDIO] Standard I2S Init. SRAM: %d B\n", freeSram);
+      char initBuf[128];
+      snprintf(initBuf, sizeof(initBuf), "[AUDIO] Standard I2S Init. SRAM: %d B", freeSram);
+      logToFile(String(initBuf));
       if (freeSram < 16000) {
-        Serial.println("[AUDIO] HATA: Yetersiz SRAM!");
+        logToFile("[AUDIO] HATA: Yetersiz SRAM!");
         xSemaphoreGive(audioMutex);
         vmGSOD("Yetersiz RAM (Serbest: " + String(freeSram) + " B). I2S baslatilamiyor.", lineNumber);
         return;
@@ -89,9 +97,9 @@ void initAudio() {
                                   nullptr, 3, &audioTaskHandle, 1);
         }
         audioReady = true;
-        Serial.println("[AUDIO] Standard I2S OK (BCLK=17, LRC=16, DOUT=18).");
+        logToFile("[AUDIO] Standard I2S OK (BCLK=17, LRC=16, DOUT=18).");
       } else {
-        Serial.println("[AUDIO] HATA: Audio nesnesi olusturulamadi!");
+        logToFile("[AUDIO] HATA: Audio nesnesi olusturulamadi!");
       }
     }
     xSemaphoreGive(audioMutex);
@@ -128,11 +136,15 @@ bool audioPlay(String path) {
       audioPlaying = false;
       audioObj->stopSong(); // Temizle
       
-      Serial.printf("[AUDIO] Play: %s\n", path.c_str());
+      logToFile("[AUDIO] Play: " + path);
       if (isWebStream) {
         ok = audioObj->connecttohost(path.c_str());
       } else {
-        ok = audioObj->connecttoFS(RealSD, path.c_str());
+        if (EyuFS.isSDMMC) {
+          ok = audioObj->connecttoFS(SD_MMC, path.c_str());
+        } else {
+          ok = audioObj->connecttoSD(path.c_str());
+        }
       }
       
       if (ok) {
@@ -154,7 +166,7 @@ bool playRadioFromConfig(String txtFilePath) {
   if (!sdCardPresent && !usbPresent) return false;
   if (!txtFilePath.startsWith("/")) txtFilePath = "/" + txtFilePath;
   if (!SD.exists(txtFilePath)) {
-    Serial.println("[AUDIO] Radio config file not found!");
+    logToFile("[AUDIO] Radio config file not found!");
     return false;
   }
   File f = SD.open(txtFilePath, "r");
@@ -173,17 +185,31 @@ bool playRadioFromConfig(String txtFilePath) {
   url.trim();
   
   if (url.length() > 0 && (url.startsWith("http://") || url.startsWith("https://"))) {
-    Serial.printf("[AUDIO] Loaded URL from %s: %s\n", txtFilePath.c_str(), url.c_str());
+    logToFile("[AUDIO] Loaded URL from " + txtFilePath + ": " + url);
     return audioPlay(url);
   }
-  Serial.println("[AUDIO] Invalid URL in radio config file.");
+  logToFile("[AUDIO] Invalid URL in radio config file.");
   return false;
 }
 
-// --- Kontrol Fonksiyonları ---
 void audioStop() {
-  if (audioReady && audioObj && audioMutex && xSemaphoreTake(audioMutex, pdMS_TO_TICKS(500)) == pdTRUE) {
-    audioPlaying = false; audioObj->stopSong(); xSemaphoreGive(audioMutex);
+  audioPlaying = false;
+  audioCurrentFile = "";
+  if (audioMutex && xSemaphoreTake(audioMutex, pdMS_TO_TICKS(1000)) == pdTRUE) {
+    if (audioTaskHandle) {
+      vTaskDelete(audioTaskHandle);
+      audioTaskHandle = nullptr;
+    }
+    if (audioObj) {
+      audioObj->stopSong();
+      delete audioObj;
+      audioObj = nullptr;
+    }
+    i2s_driver_uninstall(I2S_NUM_0);
+    i2s_driver_uninstall(I2S_NUM_1);
+    audioReady = false;
+    xSemaphoreGive(audioMutex);
+    logToFile("[SERVICE] Audio Service Killed (RAM Saved) 🛑");
   }
 }
 
@@ -200,36 +226,46 @@ void audioPause() {
   }
 }
 
-// ── LEDC PWM Beep (Non-blocking) ──────────────────────────
+// ── LEDC PWM Beep (Non-blocking esp_timer based, zero task overhead) ──
 #define BEEP_LEDC_CH    7    // LEDC kanal (0-7 arası, diğer PWM ile çakışmaz)
 #define BEEP_LEDC_RES   8    // 8-bit çözünürlük
 
-static TaskHandle_t beepTaskHandle = nullptr;
+static esp_timer_handle_t beepTimerHandle = nullptr;
 
-struct BeepParams { int hz; int ms; };
-static void beepTask(void* pv) {
-  BeepParams* p = (BeepParams*)pv;
-  ledcSetup(BEEP_LEDC_CH, p->hz, BEEP_LEDC_RES);
-  ledcAttachPin(buzzerPin, BEEP_LEDC_CH);
-  ledcWrite(BEEP_LEDC_CH, 128); // 50% duty cycle
-  vTaskDelay(pdMS_TO_TICKS(p->ms));
+static void beepTimerCallback(void* arg) {
   ledcWrite(BEEP_LEDC_CH, 0);   // Sessiz
   ledcDetachPin(buzzerPin);
-  delete p;
-  beepTaskHandle = nullptr;
-  vTaskDelete(nullptr);
+  pinMode(buzzerPin, OUTPUT);
+  digitalWrite(buzzerPin, LOW);
 }
 
 void audioBeep(int hz, int ms) {
   if (buzzerPin < 0) return;  // Buzör pin tanımlı değilse atla
-  if (beepTaskHandle != nullptr) {
-    vTaskDelete(beepTaskHandle);
-    ledcWrite(BEEP_LEDC_CH, 0);
-    ledcDetachPin(buzzerPin);
-    beepTaskHandle = nullptr;
+  if (ms <= 0) return;
+
+  // Frekans ve süre sınırlandırması: LEDC div_param taşması ve donanım limitleri için mutlak koruma
+  if (hz < 31) hz = 31;
+  if (hz > 15000) hz = 15000;
+  if (ms > 5000) ms = 5000;
+
+  if (!beepTimerHandle) {
+    const esp_timer_create_args_t timerArgs = {
+      .callback = &beepTimerCallback,
+      .arg = nullptr,
+      .dispatch_method = ESP_TIMER_TASK,
+      .name = "beep_timer",
+      .skip_unhandled_events = true
+    };
+    esp_timer_create(&timerArgs, &beepTimerHandle);
+  } else {
+    esp_timer_stop(beepTimerHandle);
   }
-  BeepParams* p = new BeepParams{hz, ms};
-  xTaskCreatePinnedToCore(beepTask, "beep", 2048, p, 2, &beepTaskHandle, 1);
+
+  ledcSetup(BEEP_LEDC_CH, hz, BEEP_LEDC_RES);
+  ledcAttachPin(buzzerPin, BEEP_LEDC_CH);
+  ledcWrite(BEEP_LEDC_CH, 128); // 50% duty cycle
+
+  esp_timer_start_once(beepTimerHandle, (uint64_t)ms * 1000ULL);
 }
 
 String audioStatus() {

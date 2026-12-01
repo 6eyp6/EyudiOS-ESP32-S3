@@ -1,0 +1,61 @@
+# ============================================================
+# EyudiOS - I2C SSD1306 OLED "Hello World" Demosu
+# Dosya: /apps/oled_hello.eyu
+# ============================================================
+IMPORT ssd1306.eyu
+
+# 1. VGA Bilgi ve Durum Ekranı
+CLS
+SETCOLOR 0 255 200
+SETCURSOR 20 20
+PRINTLN "=== EYUDIOS I2C OLED TESTI ==="
+
+SETCOLOR 255 255 255
+SETCURSOR 20 45
+PRINTLN "I2C OLED Baslatiliyor (SDA: GPIO 8, SCL: GPIO 9)..."
+
+# 2. OLED Ekranı Başlat (SDA=8, SCL=9, 400kHz)
+CALL oled_init WITH 8, 9 RET is_ok
+
+IF is_ok == 0
+  SETCOLOR 255 50 50
+  SETCURSOR 20 70
+  PRINTLN "HATA: OLED ekrana baglanilamadi! Kablolari kontrol edin."
+  EXIT
+ENDIF
+
+SETCOLOR 0 255 100
+SETCURSOR 20 70
+PRINTLN "OLED Ekran Basariyla Baglandi! (Adres: 0x3C)"
+
+# 3. OLED Ekranını Temizle
+CALL oled_clear
+
+# 4. Estetik Çerçeveyi Çiz
+CALL oled_draw_box
+
+# 5. Metinleri Yaz
+CALL oled_set_cursor WITH 24, 2
+CALL oled_print_hello
+
+CALL oled_set_cursor WITH 28, 4
+CALL oled_print_eyudio
+
+SETCOLOR 255 220 0
+SETCURSOR 20 100
+PRINTLN "OLED ekranda 'HELLO WORLD!' yazildi ve canli kalp atisi baslatildi."
+
+# 6. Canlı Kalp Atışı / Nabız Animasyonu
+beat = 1
+WHILE 1
+  CALL oled_set_cursor WITH 60, 6
+  CALL oled_draw_heartbeat WITH beat
+
+  IF beat == 1
+    beat = 0
+  ELSE
+    beat = 1
+  ENDIF
+
+  WAIT 400
+WEND

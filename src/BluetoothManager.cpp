@@ -36,7 +36,7 @@ void saveBluetoothDevice(NimBLEAddress addr) {
         for (int j = 0; j < 6; j++) knownBleMacs[emptySlot][j] = mac[j];
         if (emptySlot >= knownBleMacCount) knownBleMacCount = emptySlot + 1;
         saveSettings();
-        logToFile("[BLE] Cihaz hafizaya kaydedildi.");
+        logCat(LOG_BT, "Cihaz hafizaya kaydedildi.");
     }
 }
 
@@ -175,8 +175,11 @@ class ClientCallbacks : public NimBLEClientCallbacks {
     void onConnect(NimBLEClient* pClient) {
         logToFile("[BLE] Fiziksel baglanti kuruldu.");
         ble_connected = true;
+        mouse_connected = true;
+        lastMouseActivity = millis();
         blinkStatusLED(EYU_LED_BLUE, 3, 150); // 3x Blue Blink
     }
+
     void onDisconnect(NimBLEClient* pClient) {
         ble_connected = false;
         logToFile("[BLE] Baglanti koptu! Reconnect baslatiliyor...");
@@ -191,7 +194,7 @@ class ClientCallbacks : public NimBLEClientCallbacks {
     }
     void onAuthenticationComplete(NimBLEConnInfo& connInfo) {
         if (connInfo.isEncrypted()) {
-            Serial.println("[BLE] Guvenli Bag (Bonding) OK.");
+            logCat(LOG_NET, "Guvenli Bag (Bonding) OK.");
             saveBluetoothDevice(connInfo.getAddress());
         }
     }
@@ -300,10 +303,11 @@ void pairNewBluetoothDevice() {
 static volatile bool bleScanningActive = false;
 
 void bluetoothTask(void* parameter) {
-    vTaskDelay(pdMS_TO_TICKS(2000)); // Allow setup to finish
+    vTaskDelay(pdMS_TO_TICKS(5000)); // Boot tamamlana kadar bekle
     while(true) {
-        if (btServiceActive && NimBLEDevice::getInitialized() && !showDoom && !showEyudio && !ble_connected && (clientCount < MAX_BLE_CLIENTS || shouldScan)) {
-            Serial.println("[BLE] Tarama baslatiliyor...");
+        // Yalnızca kayıtlı bilinen bir cihaz varsa ve bağlanılmamışsa 15 saniyede bir dene
+        if (btServiceActive && NimBLEDevice::getInitialized() && !showDoom && !showRetro && !isExternalAppBlockingBluetooth() && !ble_connected && knownBleMacCount > 0 && (clientCount < MAX_BLE_CLIENTS || shouldScan)) {
+            logCat(LOG_NET, "Kayitli cihazlar icin tarama yapiliyor...");
             shouldScan = false;
             foundKnownDevice = false;
             highestRSSI = -999;
@@ -312,7 +316,7 @@ void bluetoothTask(void* parameter) {
             NimBLEScan* pScan = NimBLEDevice::getScan();
             if (pScan && btServiceActive && NimBLEDevice::getInitialized()) {
                 bleScanningActive = true;
-                pScan->start(scanTime); // Blocking scan
+                pScan->start(3); // 3 saniyelik kısa tarama
                 bleScanningActive = false;
                 
                 if (btServiceActive && NimBLEDevice::getInitialized() && (foundKnownDevice || (closestAddr != NimBLEAddress("") && closestName.length() > 0))) {
@@ -321,15 +325,19 @@ void bluetoothTask(void* parameter) {
                 }
             }
         }
-        vTaskDelay(pdMS_TO_TICKS(3000));
+        vTaskDelay(pdMS_TO_TICKS(15000)); // Continuous scan spam yerine 15 saniye aralık koy (WiFi 4-way handshake çökmesini engeller)
     }
 }
 
 static bool taskCreated = false;
 
 void initBluetoothHost() {
+    if (!enableBluetoothHost || btMemoryReleased) {
+        logCat(LOG_BT, "Bluetooth bellek tasarrufu icin devre disi (SRAM serbest birakildi).");
+        return;
+    }
     if (!NimBLEDevice::getInitialized()) {
-        NimBLEDevice::init("EyudiOS S3");
+        NimBLEDevice::init("Eyudio S3");
         NimBLEDevice::setSecurityAuth(true, true, true);
         NimBLEDevice::setSecurityIOCap(BLE_HS_IO_NO_INPUT_OUTPUT);
         NimBLEDevice::setSecurityRespKey(BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID);
@@ -337,12 +345,12 @@ void initBluetoothHost() {
     
     NimBLEScan* pScan = NimBLEDevice::getScan();
     pScan->setAdvertisedDeviceCallbacks(new MyScanCallbacks(), false);
-    pScan->setActiveScan(true); // Active scan requests Scan Response, needed for many HID mice
-    pScan->setInterval(150);
-    pScan->setWindow(100);
+    pScan->setActiveScan(false); // Passive scan: WiFi sinyalleri ile çakışmayı ve 4-way handshake timeout'u önler!
+    pScan->setInterval(300);
+    pScan->setWindow(60);
     
     if (!taskCreated) {
-        xTaskCreatePinnedToCore(bluetoothTask, "ble_task", 8192, NULL, 1, NULL, 0); // Reduced to 8K
+        xTaskCreatePinnedToCore(bluetoothTask, "ble_task", 4096, NULL, 1, NULL, 0); // 4KB stack for safety
         taskCreated = true;
     }
     
@@ -353,10 +361,15 @@ void initBluetoothHost() {
 
 void toggleBluetoothService(bool on) {
   if (on) {
+    if (!enableBluetoothHost || btMemoryReleased) {
+      logToFile("[SERVICE] Bluetooth acilamadi: SRAM serbest birakilmis (Sistem ayarlari)");
+      return;
+    }
     btServiceActive = true;
     if (!NimBLEDevice::getInitialized()) {
-      NimBLEDevice::init("EyudiOS S3");
       initBluetoothHost();
+    } else {
+      shouldScan = btAutoConnect;
     }
     logToFile("[SERVICE] Bluetooth Service Started");
   } else {
@@ -370,13 +383,13 @@ void toggleBluetoothService(bool on) {
       if (pScan && pScan->isScanning()) {
           pScan->stop();
       }
-      int waitMs = 0;
-      while (bleScanningActive && waitMs < 500) {
-          vTaskDelay(pdMS_TO_TICKS(50));
-          waitMs += 50;
+      for (int i = 0; i < clientCount; i++) {
+          if (clients[i] && clients[i]->isConnected()) {
+              clients[i]->disconnect();
+          }
       }
-      vTaskDelay(pdMS_TO_TICKS(100));
-      NimBLEDevice::deinit(true); // true = clear all memory
+      NimBLEDevice::deinit(true); // SRAM'i tamamen serbest bırak
+      btMemoryReleased = true;    // Tekrar init çağrılıp ESP_ERR_NO_MEM çökmesini engelle
       logToFile("[SERVICE] Bluetooth Service Killed (RAM Saved)");
     }
   }

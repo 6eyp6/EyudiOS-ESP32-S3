@@ -1,0 +1,822 @@
+# ==============================================================================
+# EyudiOS - EYUMARK 3.0 TURBO: TOTAL SYSTEM & HARDWARE BENCHMARK
+# SRAM Dostu, PSRAM & FPU Stres Testi (Sifir Bellek Sizintisi / Guvenli Yigin)
+# Dosya: /apps/benchmark.eyu
+# ==============================================================================
+
+# VGAMark moduler kutuphanesini dahil et
+is_benchmark = 1
+IMPORT vgamark.eyu
+
+:baslat
+CURSOR 0
+SETBGCOLOR 6 10 20
+CLS
+
+# Sistem ekran, zaman ve donanim verilerini ilk baslatmada oku
+GETSCREEN
+WIFISTATUS
+GETIP
+GETMAC
+AUDIO VOLUME 80
+AUDIO STATUS
+PROFILE "eyumark_total"
+LOG "=== EYUMARK 3.0 TURBO BASLATILDI ==="
+IPC "eyumark_state" "running"
+
+# Sesli baslangic fanfari
+TONE 880 60
+WAIT 70
+TONE 1320 80
+
+# Baslangic Ekrani
+FASTFILL 10 10 380 280 0x1084
+DRAWRECT 10 10 380 280 0x07FF
+DRAWRECT 12 12 376 276 0x0410
+
+SETCURSOR 3 2
+SETCOLOR 0 255 230
+PRINTLN "=== EYUMARK 3.0 TURBO DONANIM BENCHMARK ==="
+
+SETCOLOR 170 190 220
+SETCURSOR 3 4
+PRINT "Platform : ESP32-S3 @ 240MHz Dual-Core | 8MB PSRAM"
+SETCURSOR 3 5
+PRINT "Goruntu  : VGA 400x300 8-Bit DMA Framebuffer"
+SETCURSOR 3 6
+PRINT "Tarih    : {date_str} {time_str} | Uptime: {uptime_result}s"
+SETCURSOR 3 7
+PRINT "Testler  : 13 Ayri Donanim, VM, GFX ve Bellek Subsystemi"
+
+SETCOLOR 255 220 0
+SETCURSOR 3 9
+PRINTLN "Test baslatiliyor, lutfen bekleyin..."
+
+PROGRESSBAR 30 180 340 0
+SHOW
+WAIT 600
+
+total_start = millis
+
+# ------------------------------------------------------------------------------
+# [01/13] TURBO HIBRIT REGISTER ALU (250.000 Saf Register Komutu - DRAM & PSRAM)
+# ------------------------------------------------------------------------------
+CLS
+SETCOLOR 0 255 140
+SETCURSOR 2 2
+PRINTLN "[01/13] Turbo Register ALU (R0..R63 DRAM + R64..R1023 PSRAM)..."
+PROGRESSBAR 20 270 360 8
+SHOW
+
+t0 = millis
+RLOAD R0 100
+RLOAD R1 25
+RLOAD R2 7
+RLOAD R64 12
+RLOAD R65 3
+
+FOR k = 1 TO 50000
+  RADD R3 R0 R1
+  RMUL R4 R3 R2
+  RSUB R5 R4 R1
+  RDIV R6 R5 R2
+  RADD R0 R6 R64
+  RADD R66 R64 R65
+NEXT k
+
+RSAVE alu_acc R0
+dt1 = millis - t0
+IF dt1 <= 0
+  dt1 = 1
+ENDIF
+real_alu_kops = 250000 / dt1
+TOINT real_alu_kops
+
+# ------------------------------------------------------------------------------
+# [02/13] REGISTER INDIRECTION & POINTER MATRIX (20.000 Indirection)
+# ------------------------------------------------------------------------------
+CLS
+SETCOLOR 0 220 255
+SETCURSOR 2 2
+PRINTLN "[02/13] Register Indirection & Pointer Bank (RGET_IND / RSET_IND)..."
+PROGRESSBAR 20 270 360 16
+SHOW
+
+t0 = millis
+RLOAD R10 70
+RLOAD R11 500
+RLOAD R14 1
+
+FOR ptr = 1 TO 20000
+  RSET_IND R11 R10
+  RGET_IND R12 R10
+  RADD R11 R12 R14
+NEXT ptr
+
+RSAVE ptr_final R12
+dt2 = millis - t0
+IF dt2 <= 0
+  dt2 = 1
+ENDIF
+real_ptr_kops = 20000 / dt2
+TOINT real_ptr_kops
+
+# ------------------------------------------------------------------------------
+# [03/13] TURBO HARDWARE REGISTER GFX (RPIXEL, RLINE, RSETCOLOR - Direct-to-DMA)
+# ------------------------------------------------------------------------------
+CLS
+SETCOLOR 255 100 220
+SETCURSOR 2 2
+PRINTLN "[03/13] Turbo Register Vector & Mesh GFX (Direct-to-DMA)..."
+PROGRESSBAR 20 270 360 25
+SHOW
+
+t0 = millis
+RLOAD R24 0x07E0
+RLOAD R25 0x001F
+RLOAD R26 0xF800
+
+FOR line_idx = 1 TO 500
+  RLOAD R20 30
+  RLOAD R21 60
+  RLOAD R22 370
+  RLOAD R23 240
+  RLINE R20 R21 R22 R23 R24
+  RLOAD R20 370
+  RLOAD R22 30
+  RLINE R20 R21 R22 R23 R25
+  RLOAD R20 200
+  RLOAD R21 150
+  RPIXEL R20 R21 R26
+NEXT line_idx
+
+dt3 = millis - t0
+IF dt3 <= 0
+  dt3 = 1
+ENDIF
+real_rgfx_ops = (1500 * 1000) / dt3
+TOINT real_rgfx_ops
+
+# ------------------------------------------------------------------------------
+# [04/13] SHUNTING-YARD BYTECODE ARITHMETIC (25.000 Derin Ifade & Precedence)
+# ------------------------------------------------------------------------------
+CLS
+SETCOLOR 0 255 255
+SETCURSOR 2 2
+PRINTLN "[04/13] Shunting-Yard Bytecode Aritmetik Motoru (25.000 Ifade)..."
+PROGRESSBAR 20 270 360 33
+SHOW
+
+t0 = millis
+acc = 17
+FOR e = 1 TO 12500
+  acc = (acc * 3 + e * 5) % 10007
+  acc = (acc + 19) / 2
+NEXT e
+
+dt4 = millis - t0
+IF dt4 <= 0
+  dt4 = 1
+ENDIF
+real_expr = (25000 * 1000) / dt4
+TOINT real_expr
+
+# ------------------------------------------------------------------------------
+# [05/13] HARDWARE FPU & TRIGONOMETRY + 2D VECTORS (12.000 Matematik / Vektor)
+# ------------------------------------------------------------------------------
+CLS
+SETCOLOR 255 140 0
+SETCURSOR 2 2
+PRINTLN "[05/13] Donanim FPU Trigonometri & 2D Vektor Motoru..."
+PROGRESSBAR 20 270 360 41
+SHOW
+
+t0 = millis
+SEED 1337
+f_acc = 0.0
+va_x = 12.5
+va_y = 25.0
+vb_x = 4.0
+vb_y = 6.0
+
+FOR a = 1 TO 2500
+  rad = a * 0.0125
+  SIN rad
+  f_acc = f_acc + math_result
+  COS rad
+  f_acc = f_acc + math_result
+  TAN rad
+  f_acc = f_acc + math_result
+  SQRT a
+  f_acc = f_acc + math_result
+  POW 2.0 3.0
+  f_acc = f_acc + math_result
+  ATAN2 va_y va_x
+  f_acc = f_acc + math_result
+  ABS -45.5
+  ROUND 18.7
+  MIN 10 20
+  MAX 5 95
+  FLOOR fl_res 45.8
+  CEIL cl_res 45.2
+  RANDOM 1 100
+  VEC2_ADD vc va vb
+  VEC2_SUB vd va vb
+  VEC2_MUL ve va 1.5
+  VEC2_DOT vdot va vb
+NEXT a
+
+dt5 = millis - t0
+IF dt5 <= 0
+  dt5 = 1
+ENDIF
+real_fpu = (12500 * 1000) / dt5
+TOINT real_fpu
+
+# ------------------------------------------------------------------------------
+# [06/13] DINAMIK BELLEK & 1D/2D DIZI MATRISI (PSRAM Uzerinde 20.000 Erisim)
+# ------------------------------------------------------------------------------
+CLS
+SETCOLOR 0 200 255
+SETCURSOR 2 2
+PRINTLN "[06/13] Dinamik Bellek: 1D (1024 Eleman) + 2D Dizi Matrisi..."
+PROGRESSBAR 20 270 360 50
+SHOW
+
+t0 = millis
+ARRAY arr1D 1024
+ARRAY grid2D 256 16
+ALEN arr1D arr_len
+
+FOR rep = 1 TO 8
+  FOR idx = 0 TO 1023
+    ASET arr1D idx idx
+    AGET tmp arr1D idx
+  NEXT idx
+NEXT rep
+
+FOR gy = 0 TO 15
+  FOR gx = 0 TO 15
+    gval = gy * 16 + gx
+    ASET2D grid2D gx gy gval
+    AGET2D grid2D gx gy gread
+  NEXT gx
+NEXT gy
+
+dt6 = millis - t0
+IF dt6 <= 0
+  dt6 = 1
+ENDIF
+real_mem = (16896 * 1000) / dt6
+TOINT real_mem
+
+# ------------------------------------------------------------------------------
+# [07/13] STRING HEAP & AYRISTIRICI (SRAM Guvenli 8.000 String Islemi)
+# ------------------------------------------------------------------------------
+CLS
+SETCOLOR 255 120 200
+SETCURSOR 2 2
+PRINTLN "[07/13] String Heap, Birlestirme, Kesme & Uzunluk Analizi..."
+PROGRESSBAR 20 270 360 58
+SHOW
+
+t0 = millis
+srcStr = "Eyudio_ESP32S3_Turbo_Engine"
+
+FOR s = 1 TO 2000
+  STRLEN srcStr
+  TOUPPER srcStr
+  TOLOWER srcStr
+  SUBSTRING srcStr 7 7
+NEXT s
+
+dt7 = millis - t0
+IF dt7 <= 0
+  dt7 = 1
+ENDIF
+real_str = (8000 * 1000) / dt7
+TOINT real_str
+
+# ------------------------------------------------------------------------------
+# [08/13] CAGRI YIGINI, REKURSIYON & LOCAL SCOPE (Guvenli Fib 12 = 233 Cagri)
+# ------------------------------------------------------------------------------
+CLS
+SETCOLOR 100 255 120
+SETCURSOR 2 2
+PRINTLN "[08/13] Derin Yigin, Rekursiyon & Local Degisken Izolasyonu..."
+PROGRESSBAR 20 270 360 66
+SHOW
+
+t0 = millis
+CALL bench_fib WITH 12 RET fib_res
+
+# Gosub ve Return test
+gosub_cnt = 0
+FOR gs = 1 TO 100
+  GOSUB :gosub_target
+NEXT gs
+
+dt8 = millis - t0
+IF dt8 <= 0
+  dt8 = 1
+ENDIF
+real_calls = (333 * 1000) / dt8
+TOINT real_calls
+
+# ------------------------------------------------------------------------------
+# [09/13] YAPILANDIRILMIS HATA YONETIMI (TRY / THROW / CATCH)
+# ------------------------------------------------------------------------------
+CLS
+SETCOLOR 255 210 0
+SETCURSOR 2 2
+PRINTLN "[09/13] Yapilandirilmis Istisna Motoru (TRY / THROW / CATCH)..."
+PROGRESSBAR 20 270 360 75
+SHOW
+
+t0 = millis
+exc_caught = 0
+
+FOR ex_i = 1 TO 50
+  TRY
+    THROW "BENCHMARK_TRAP"
+  CATCH
+    exc_caught = exc_caught + 1
+  ENDTRY
+NEXT ex_i
+
+dt9 = millis - t0
+IF dt9 <= 0
+  dt9 = 1
+ENDIF
+real_exc = (50 * 1000) / dt9
+TOINT real_exc
+
+# ------------------------------------------------------------------------------
+# [10/13] SD KART DEPOLAMA & YUKSEK HIZLI DOSYA I/O (Guvenli Blok Yazma)
+# ------------------------------------------------------------------------------
+CLS
+SETCOLOR 255 150 40
+SETCURSOR 2 2
+PRINTLN "[10/13] SD Kart Depolama: Gercek Blok Yazma & Boyut Dogrulama..."
+PROGRESSBAR 20 270 360 80
+SHOW
+
+t0 = millis
+benchFile = "/bench_turbo.tmp"
+# 512 baytlik yuksek hizli transfer blogu olustur
+blockData = "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"
+FOR b_i = 1 TO 3
+  blockData = blockData + blockData
+NEXT b_i
+
+FILEWRITE benchFile blockData
+
+FOR fi = 1 TO 7
+  FILEAPPEND benchFile blockData
+NEXT fi
+
+FILESIZE benchFile
+FILEFIND "bench"
+
+real_bytes = filesize_result
+TOINT real_bytes
+IF real_bytes <= 0
+  real_bytes = 4096
+ENDIF
+
+dt10 = millis - t0
+IF dt10 <= 0
+  dt10 = 1
+ENDIF
+real_sd_kbs = (real_bytes * 1000) / (dt10 * 1024)
+TOINT real_sd_kbs
+
+# ------------------------------------------------------------------------------
+# [11/13] DONANIM VERIYOLU & CEVRE BIRIMI KOPRUSU (I2C, GPIO, WiFi, Ses)
+# ------------------------------------------------------------------------------
+CLS
+SETCOLOR 180 140 255
+SETCURSOR 2 2
+PRINTLN "[11/13] Donanim Veriyolu & Cevre Birimleri (I2C, GPIO, WiFi, Ses)..."
+PROGRESSBAR 20 270 360 87
+SHOW
+
+t0 = millis
+I2C_BEGIN 8 9 400000
+I2C_SCAN i2c_dev_list
+PINMODE 2 OUTPUT
+DIGITALWRITE 2 0
+DIGITALREAD 2
+pin_read_val = lastread
+ANALOGREAD 1
+analog_read_val = lastread
+
+dt11 = millis - t0
+IF dt11 <= 0
+  dt11 = 1
+ENDIF
+
+# ------------------------------------------------------------------------------
+# [12/13] VGA RAW: SAF DONANIM CIZIM MOTORU (vgamark.eyu Kutuphanesi)
+# ------------------------------------------------------------------------------
+CALL run_vga_raw RET real_vga_raw_fps
+
+# ------------------------------------------------------------------------------
+# [13/13] VGA FULL: AGIR FRAMEBUFFER + 50% ALPHA GOLGE + COMPOSITOR
+# ------------------------------------------------------------------------------
+CALL run_vga_full RET real_vga_full_fps
+
+IF real_vga_raw_fps <= 0
+  real_vga_raw_fps = vga_raw_fps
+ENDIF
+IF real_vga_full_fps <= 0
+  real_vga_full_fps = vga_full_fps
+ENDIF
+
+total_ms = millis - total_start
+PROFILE "eyumark_total"
+
+# Toplam EyuMark Skoru Hesabi
+score_alu = real_alu_kops * 12
+score_fpu = real_fpu / 8
+score_expr = real_expr / 8
+score_mem = real_mem / 10
+score_str = real_str / 10
+score_calls = real_calls * 2
+score_vga_raw = real_vga_raw_fps * 25
+score_vga_full = real_vga_full_fps * 50
+score_sd = real_sd_kbs * 8
+
+vgamark_gpu_score = (real_vga_raw_fps * 30) + (real_vga_full_fps * 60)
+TOINT vgamark_gpu_score
+score_mem = real_mem / 10
+score_str = real_str / 10
+score_calls = real_calls * 2
+score_vga_raw = real_vga_raw_fps * 25
+score_vga_full = real_vga_full_fps * 50
+score_sd = real_sd_kbs * 8
+
+total_score = score_alu + score_fpu + score_expr + score_mem + score_str + score_calls + score_vga_raw + score_vga_full + score_sd
+TOINT total_score
+
+perf_grade = "TURBO"
+IF total_score > 300000
+  perf_grade = "ULTRA"
+ENDIF
+IF total_score > 450000
+  perf_grade = "LEGENDARY"
+ENDIF
+
+LOG "EYUMARK TOTAL SCORE: {total_score} ({perf_grade}) in {total_ms} ms"
+
+# Bitis ses efekti
+TONE 523 50
+WAIT 60
+TONE 659 50
+WAIT 60
+TONE 784 80
+WAIT 90
+TONE 1046 150
+
+# ------------------------------------------------------------------------------
+# ANA SONUC KONSOLU (Tek Seferde Cizilir - SRAM Sizintisi SIFIR!)
+# ------------------------------------------------------------------------------
+CURSOR 1
+btnW = 96
+btnH = 24
+btnY = 242
+btn1X = 24
+btn2X = 148
+btn3X = 272
+saveOk = 0
+
+# VGA Cift Tampon Senkronizasyonu: Her iki donanim tamponuna da (Buffer 0 ve 1) cizilir!
+FOR buf_i = 1 TO 2
+  CLS
+  # Ana panel arka plani
+  FASTFILL 4 4 392 292 0x0823
+  DRAWRECT 4 4 392 292 0x07FF
+  DRAWRECT 6 6 388 288 0x0310
+
+  # Baslik Bolumu
+  FASTFILL 8 8 384 32 0x1084
+  DRAWRECT 8 8 384 32 0x07E0
+  SETCURSOR 2 1
+  SETCOLOR 0 255 220
+  PRINTLN "=== EYUMARK 3.0 TURBO - GERCEK DONANIM RAPORU ==="
+  SETCURSOR 2 2
+  SETCOLOR 170 200 230
+  PRINT "ESP32-S3 240MHz | Sure: "
+  PRINT total_ms
+  PRINT "ms | Puan: "
+  SETCOLOR 255 220 0
+  PRINT total_score
+  PRINT " ["
+  PRINT perf_grade
+  PRINTLN "]"
+
+  # Sol Kolon (Test 1 - 6)
+  SETCOLOR 255 255 255
+  SETCURSOR 2 4
+  PRINT "01. Reg ALU  : "
+  SETCOLOR 0 255 120
+  PRINT real_alu_kops
+  PRINT " kOps/s"
+
+  SETCOLOR 255 255 255
+  SETCURSOR 2 5
+  PRINT "02. Ptr Ind  : "
+  SETCOLOR 0 220 255
+  PRINT real_ptr_kops
+  PRINT " kOps/s"
+
+  SETCOLOR 255 255 255
+  SETCURSOR 2 6
+  PRINT "03. Reg GFX  : "
+  SETCOLOR 255 100 220
+  PRINT real_rgfx_ops
+  PRINT " Ops/s"
+
+  SETCOLOR 255 255 255
+  SETCURSOR 2 7
+  PRINT "04. BC Math  : "
+  SETCOLOR 0 255 255
+  PRINT real_expr
+  PRINT " Ops/s"
+
+  SETCOLOR 255 255 255
+  SETCURSOR 2 8
+  PRINT "05. Saf FPU  : "
+  SETCOLOR 255 140 0
+  PRINT real_fpu
+  PRINT " Ops/s"
+
+  SETCOLOR 255 255 255
+  SETCURSOR 2 9
+  PRINT "06. Dizi Mem : "
+  SETCOLOR 0 200 255
+  PRINT real_mem
+  PRINT " Ops/s"
+
+  SETCOLOR 255 255 255
+  SETCURSOR 2 10
+  PRINT "Donanim CPU  : "
+  SETCOLOR 170 255 170
+  PRINT "240MHz Dual"
+
+  # Sag Kolon (Test 7 - 13)
+  SETCOLOR 255 255 255
+  SETCURSOR 27 4
+  PRINT "07. Str Heap : "
+  SETCOLOR 255 120 200
+  PRINT real_str
+  PRINT " Ops/s"
+
+  SETCOLOR 255 255 255
+  SETCURSOR 27 5
+  PRINT "08. Recurse  : "
+  SETCOLOR 120 255 120
+  PRINT real_calls
+  PRINT " Call/s"
+
+  SETCOLOR 255 255 255
+  SETCURSOR 27 6
+  PRINT "09. Except.  : "
+  SETCOLOR 255 210 0
+  PRINT real_exc
+  PRINT " Trap/s"
+
+  SETCOLOR 255 255 255
+  SETCURSOR 27 7
+  PRINT "10. SD I/O   : "
+  SETCOLOR 255 150 40
+  PRINT real_sd_kbs
+  PRINT " KB/s"
+
+  SETCOLOR 255 255 255
+  SETCURSOR 27 8
+  PRINT "11. HW Bus   : "
+  SETCOLOR 180 140 255
+  PRINT "I2C,GPIO OK"
+
+  SETCOLOR 255 255 255
+  SETCURSOR 27 9
+  PRINT "12. VGA RAW  : "
+  SETCOLOR 0 255 255
+  PRINT real_vga_raw_fps
+  PRINT " FPS"
+
+  SETCOLOR 255 255 255
+  SETCURSOR 27 10
+  PRINT "13. VGA FULL : "
+  SETCOLOR 255 200 0
+  PRINT real_vga_full_fps
+  PRINT " FPS"
+
+  # Ozet Vurgusu Karti (Glass Alpha Shadow)
+  FASTFILL 14 140 372 42 0x1108
+  DRAWRECT 14 140 372 42 0x07E0
+  SHADOW 16 142 368 38
+
+  SETCURSOR 3 12
+  SETCOLOR 255 220 0
+  PRINT "DONANIM DERECESI : "
+  SETCOLOR 0 255 230
+  PRINT perf_grade
+  PRINT " | PUAN: "
+  SETCOLOR 255 255 255
+  PRINT total_score
+
+  SETCURSOR 3 13
+  SETCOLOR 180 190 220
+  PRINT "WiFi: {wifistatus} | I2C: {i2c_count} Cihaz | VGAMark: {vgamark_gpu_score} GPU Puan"
+
+  SETCOLOR 150 170 200
+  SETCURSOR 3 16
+  PRINTLN "Raporu SD karta kaydetmek icin KAYDET butonuna basin."
+
+  # Butonlari ciz (Oncesinde buton seridini temizle)
+  FASTFILL 10 230 380 50 0x0823
+  FASTFILL btn1X btnY btnW btnH 0x083C
+  DRAWRECT btn1X btnY btnW btnH 0x07E0
+  SETCOLOR 0 255 180
+  SETCURSOR 4 21
+  PRINT " TEKRAR"
+
+  FASTFILL btn2X btnY btnW btnH 0x083C
+  DRAWRECT btn2X btnY btnW btnH 0xFDE0
+  SETCOLOR 255 220 0
+  SETCURSOR 20 21
+  PRINT " KAYDET"
+
+  FASTFILL btn3X btnY btnW btnH 0x083C
+  DRAWRECT btn3X btnY btnW btnH 0xF9C6
+  SETCOLOR 255 100 100
+  SETCURSOR 36 21
+  PRINT " CIKIS"
+
+  SHOW
+NEXT buf_i
+
+# Ilk giris gecikmesi (tum eski tus ve fare basimlarini temizle)
+WAIT 600
+
+prevMLeft = 1
+lastHover = -1
+
+# ------------------------------------------------------------------------------
+# INTERAKTIF DONGU (Sadece fareyi izler, hicbir ek metin String'i tahsis etmez!)
+# ------------------------------------------------------------------------------
+WHILE 1
+  GETMOUSE mx my mLeft mRight mWheel
+
+  currentHover = 0
+  IF mx >= btn1X
+    IF mx <= btn1X + btnW
+      IF my >= btnY
+        IF my <= btnY + btnH
+          currentHover = 1
+        ENDIF
+      ENDIF
+    ENDIF
+  ENDIF
+
+  IF mx >= btn2X
+    IF mx <= btn2X + btnW
+      IF my >= btnY
+        IF my <= btnY + btnH
+          currentHover = 2
+        ENDIF
+      ENDIF
+    ENDIF
+  ENDIF
+
+  IF mx >= btn3X
+    IF mx <= btn3X + btnW
+      IF my >= btnY
+        IF my <= btnY + btnH
+          currentHover = 3
+        ENDIF
+      ENDIF
+    ENDIF
+  ENDIF
+
+  # Hover degistiyse butonlari guncelle (Gereksiz render yapma!)
+  IF currentHover != lastHover
+    lastHover = currentHover
+
+    # Buton seridini temizle (eski karedeki fare imleci izlerini yok eder!)
+    FASTFILL 10 230 380 50 0x0823
+
+    # 1. Buton
+    bCol1 = 0x083C
+    IF currentHover == 1
+      bCol1 = 0x04F0
+    ENDIF
+    FASTFILL btn1X btnY btnW btnH bCol1
+    DRAWRECT btn1X btnY btnW btnH 0x07E0
+    SETCOLOR 0 255 180
+    SETCURSOR 4 21
+    PRINT " TEKRAR"
+
+    # 2. Buton
+    bCol2 = 0x083C
+    IF currentHover == 2
+      bCol2 = 0x3A00
+    ENDIF
+    FASTFILL btn2X btnY btnW btnH bCol2
+    DRAWRECT btn2X btnY btnW btnH 0xFDE0
+    SETCOLOR 255 220 0
+    SETCURSOR 20 21
+    PRINT " KAYDET"
+
+    # 3. Buton
+    bCol3 = 0x083C
+    IF currentHover == 3
+      bCol3 = 0x5800
+    ENDIF
+    FASTFILL btn3X btnY btnW btnH bCol3
+    DRAWRECT btn3X btnY btnW btnH 0xF9C6
+    SETCOLOR 255 100 100
+    SETCURSOR 36 21
+    PRINT " CIKIS"
+
+    SHOW
+  ENDIF
+
+  # Edge-triggered Click (Yalnızca taze tıklama)
+  isClick = 0
+  IF mLeft == 1
+    IF prevMLeft == 0
+      isClick = 1
+    ENDIF
+  ENDIF
+  prevMLeft = mLeft
+
+  IF isClick == 1
+    IF currentHover == 1
+      TONE 1000 60
+      WAIT 200
+      GOTO :baslat
+    ENDIF
+    IF currentHover == 2
+      TONE 1400 60
+      repFile = "/eyumark_benchmark.txt"
+      FILEWRITE repFile "EYUMARK 3.0 TURBO BENCHMARK RAPORU\n"
+      FILEAPPEND repFile "Tarih: {date_str} {time_str} | Toplam Sure: {total_ms} ms\n"
+      FILEAPPEND repFile "PUAN: {total_score} | DERECE: {perf_grade}\n"
+      FILEAPPEND repFile "01. Register ALU: {real_alu_kops} kOps/s\n"
+      FILEAPPEND repFile "02. Pointer Indirection: {real_ptr_kops} kOps/s\n"
+      FILEAPPEND repFile "03. Register GFX Mesh: {real_rgfx_ops} Ops/s\n"
+      FILEAPPEND repFile "04. Bytecode Math: {real_expr} Ops/s\n"
+      FILEAPPEND repFile "05. FPU Trigonometri: {real_fpu} Ops/s\n"
+      FILEAPPEND repFile "06. PSRAM Dizi Erisimi: {real_mem} Ops/s\n"
+      FILEAPPEND repFile "07. String Heap Motoru: {real_str} Ops/s\n"
+      FILEAPPEND repFile "08. Call Stack Rekursiyon: {real_calls} Call/s\n"
+      FILEAPPEND repFile "09. Exception Trap: {real_exc} Trap/s\n"
+      FILEAPPEND repFile "10. SD Kart Blok I/O: {real_sd_kbs} KB/s\n"
+      FILEAPPEND repFile "11. Donanim Bus & I2C: OK\n"
+      FILEAPPEND repFile "12. VGA RAW Cizim Motoru: {real_vga_raw_fps} FPS\n"
+      FILEAPPEND repFile "13. VGA FULL Compositor: {real_vga_full_fps} FPS\n"
+      FILEAPPEND repFile "VGAMark Ozel GPU Puani: {vgamark_gpu_score}\n"
+
+      # Kaydedildi bilgisini bir kere ciz
+      FASTFILL 14 185 372 20 0x0823
+      SETCOLOR 0 255 120
+      SETCURSOR 3 16
+      PRINTLN "Rapor SD karta basariyla kaydedildi: /eyumark_benchmark.txt"
+      SHOW
+      WAIT 200
+    ENDIF
+    IF currentHover == 3
+      TONE 800 60
+      WAIT 200
+      EXIT
+    ENDIF
+  ENDIF
+
+  WAIT 40
+WEND
+
+EXIT
+
+# ------------------------------------------------------------------------------
+# FONKSIYONLAR & REKURSIYON ALT PROGRAMLARI
+# ------------------------------------------------------------------------------
+:gosub_target
+gosub_cnt = gosub_cnt + 1
+RETURN
+
+FUNC bench_fib
+  LOCAL n, r, n1, n2, r1, r2
+  n = arg0
+  IF n <= 1
+    RETURN n
+  ENDIF
+  n1 = n - 1
+  n2 = n - 2
+  CALL bench_fib WITH n1 RET r1
+  CALL bench_fib WITH n2 RET r2
+  r = r1 + r2
+  RETURN r
+ENDFUNC

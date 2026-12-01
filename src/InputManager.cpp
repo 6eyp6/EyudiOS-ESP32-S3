@@ -1,6 +1,7 @@
 #include "Globals.h"
-#include "EyudioApps.h"
 #include "DoomEngine.h"
+#include "EyuMirrorService.h"
+#include "VideoPlayer.h"
 
 
 extern "C" {
@@ -19,138 +20,343 @@ static int  wm_drag_ox     = 0;    // Fare - pencere x farkı
 static int  wm_drag_oy     = 0;
 static bool wm_click_used  = false; // Bu frame'de tıklama kullanıldı mı?
 
-// ── USB Host Native (State Management) ──────────────────────────
-// Note: We skip hub_install because it is often hidden/internal in Arduino-ESP32
-// Instead, we will poll for devices or wait for the Hub to auto-init if possible.
+// ── USB Host Native (EspUsbHost Architecture) ──────────────────────────
+#include "EspUsbHost.h"
 
-static TaskHandle_t daemon_task_hdl = NULL;
-static usb_host_client_handle_t client_hdl = NULL;
-static usb_device_handle_t dev_hdl = NULL;
-static usb_transfer_t *hid_transfer = NULL;
-static bool dev_opened = false;
-static uint8_t hid_iface_idx = 0;
+// ── Çoklu Kaynak Girdi Durumu (Coprocessor + Dahili USB Host + BLE) ──
+static volatile uint8_t native_mouse_buttons = 0; // bit 0 Sol, bit 1 Sağ, bit 2 Orta
+static volatile uint8_t coproc_mouse_buttons = 0; // bit 0 Sol, bit 1 Sağ, bit 2 Orta
+static volatile uint8_t ble_mouse_buttons    = 0; // bit 0 Sol, bit 1 Sağ, bit 2 Orta
+volatile int doom_mouse_dx = 0;
+volatile int doom_mouse_dy = 0;
+volatile uint8_t doom_mouse_buttons = 0;
 
-// Re-add the report parser
-void handle_usb_hid_report(uint8_t *data, size_t len, uint8_t dev_addr) {
-    if (len < 3) return;
-    if (len == 4 || len == 3) { // Mouse
-        onMouseEvent(data[0], (int8_t)data[1], (int8_t)data[2], 0, 0);
-    } 
-    else if (len == 8) { // Keyboard
-        uint8_t mods = data[0];
-        for (int i = 2; i < 8; i++) {
-            if (data[i] != 0) onKeyboardEvent(mods, data[i]);
-        }
-    }
-}
+static bool native_keyboard_connected = false;
+static bool native_mouse_connected    = false;
+static bool coproc_keyboard_connected = false;
+static bool coproc_mouse_connected    = false;
 
-void usb_transfer_cb(usb_transfer_t *transfer) {
-    if (transfer->status == USB_TRANSFER_STATUS_COMPLETED) {
-        handle_usb_hid_report(transfer->data_buffer, transfer->actual_num_bytes, 0);
-    }
-    // Re-submit for polling
-    if (dev_opened) usb_host_transfer_submit(transfer);
-}
-
-void client_event_cb(const usb_host_client_event_msg_t *event_msg, void *arg) {
-    if (event_msg->event == USB_HOST_CLIENT_EVENT_NEW_DEV) {
-        if (!dev_opened) {
-            esp_err_t err = usb_host_device_open(client_hdl, event_msg->new_dev.address, &dev_hdl);
-            if (err == ESP_OK) {
-                dev_opened = true;
-                Serial.printf("[USB] Device Connected (Addr %d)\n", event_msg->new_dev.address);
-                
-                // Simplified: Try to claim first interface and find first IN endpoint
-                usb_host_interface_claim(client_hdl, dev_hdl, 0, 0);
-                
-                usb_host_transfer_alloc(8, 0, &hid_transfer);
-                hid_transfer->device_handle = dev_hdl;
-                hid_transfer->bEndpointAddress = 0x81; // Typical HID IN
-                hid_transfer->callback = usb_transfer_cb;
-                hid_transfer->num_bytes = 8;
-                usb_host_transfer_submit(hid_transfer);
-            }
-        }
-    } else if (event_msg->event == USB_HOST_CLIENT_EVENT_DEV_GONE) {
-        Serial.println("[USB] Device Disconnected.");
-        dev_opened = false;
-        if (hid_transfer) { usb_host_transfer_free(hid_transfer); hid_transfer = NULL; }
-        if (dev_hdl) { usb_host_device_close(client_hdl, dev_hdl); dev_hdl = NULL; }
-    }
-}
-
-void usb_lib_task(void *arg) {
-    while (1) {
-        uint32_t event_flags;
-        esp_err_t err = usb_host_lib_handle_events(pdMS_TO_TICKS(10), &event_flags);
-        if (err != ESP_OK && err != ESP_ERR_TIMEOUT) {
-            Serial.printf("[USB-ERR] Lib Event Error: 0x%x\n", err);
-        }
-        
-        if (client_hdl) {
-            err = usb_host_client_handle_events(client_hdl, pdMS_TO_TICKS(10));
-            if (err != ESP_OK && err != ESP_ERR_TIMEOUT) {
-                Serial.printf("[USB-ERR] Client Event Error: 0x%x\n", err);
-            }
-        }
-        
-        if (event_flags & USB_HOST_LIB_EVENT_FLAGS_NO_CLIENTS) {
-            usb_host_device_free_all();
-        }
-        vTaskDelay(pdMS_TO_TICKS(1));
-    }
+static inline void syncInputConnections() {
+    keyboard_connected = (native_keyboard_connected || coproc_keyboard_connected || ble_connected);
+    mouse_connected    = (native_mouse_connected || coproc_mouse_connected || ble_connected);
 }
 
 void initUSBHost() {
-    Serial.println("[USB] Native USB Host initializing (Pins 19/20)...");
-    
-    usb_host_config_t host_config = {
-        .skip_phy_setup = false,
-        .intr_flags = ESP_INTR_FLAG_LEVEL1,
-    };
-    
-    if (usb_host_install(&host_config) == ESP_OK) {
-        // We skip hub_install() to avoid linker errors.
-        // In many Arduino-ESP32 versions, the hub driver is internal or initialized elsewhere.
-        
-        usb_host_client_config_t client_config = {
-            .is_synchronous = false,
-            .max_num_event_msg = 5,
-            .async = {
-                .client_event_callback = client_event_cb,
-                .callback_arg = NULL,
+    logToFile("[USB] Native USB Host (EspUsbHost Engine) initializing (Pins 19/20, VBUS 21)...");
+
+    // 1. Keyboard Callback
+    usbHost.onKeyboard([](const EspUsbHostKeyboardEvent &ev) {
+        if (ev.pressed) {
+            heldKeys[ev.keycode] = true;
+            lastKeyDownHID = ev.keycode;
+            keyEventAvailable = true;
+            native_keyboard_connected = true;
+            syncInputConnections();
+            lastKeyboardActivity = millis();
+            onKeyboardEvent(ev.modifiers, ev.keycode);
+        } else if (ev.released) {
+            heldKeys[ev.keycode] = false;
+            lastKeyUpHID = ev.keycode;
+            keyEventAvailable = true;
+        }
+    });
+
+    // 2. Mouse Callback
+    usbHost.onMouse([](const EspUsbHostMouseEvent &ev) {
+        onMouseEvent(ev.buttons, (int8_t)ev.x, (int8_t)ev.y, (int8_t)ev.wheel, (int8_t)ev.pan);
+    });
+
+    // 3. Gamepad Callback
+    usbHost.onGamepad([](const EspUsbHostGamepadEvent &ev) {
+        // Player 1 gamepad buttons
+        gamepadButtons[0][0] = ev.dpadUp;
+        gamepadButtons[0][1] = ev.dpadDown;
+        gamepadButtons[0][2] = ev.dpadLeft;
+        gamepadButtons[0][3] = ev.dpadRight;
+        gamepadButtons[0][4] = ev.buttonA;       // X
+        gamepadButtons[0][5] = ev.buttonY;       // TRIANGLE
+        gamepadButtons[0][6] = ev.buttonB;       // CIRCLE
+        gamepadButtons[0][7] = ev.buttonX;       // SQUARE
+        gamepadButtons[0][8] = ev.buttonL1;
+        gamepadButtons[0][9] = ev.buttonR1;
+        gamepadButtons[0][10] = ev.buttonL2;
+        gamepadButtons[0][11] = ev.buttonR2;
+        gamepadButtons[0][12] = ev.buttonSelect;
+        gamepadButtons[0][13] = ev.buttonStart;
+
+        // Player 1 analog sticks (-128..127)
+        gamepadAnalog[0][0] = ev.leftX;
+        gamepadAnalog[0][1] = ev.leftY;
+        gamepadAnalog[0][2] = ev.rightX;
+        gamepadAnalog[0][3] = ev.rightY;
+
+        // Map D-pad to heldKeys (Arrows)
+        heldKeys[0x52] = ev.dpadUp;    // Up arrow
+        heldKeys[0x51] = ev.dpadDown;  // Down arrow
+        heldKeys[0x50] = ev.dpadLeft;  // Left arrow
+        heldKeys[0x4F] = ev.dpadRight; // Right arrow
+
+        // Action buttons to keys
+        heldKeys[0x28] = (ev.buttonA || ev.buttonStart);  // Enter
+        heldKeys[0x29] = ev.buttonY;                      // Escape
+        heldKeys[0x2A] = ev.buttonB;                      // Backspace
+        heldKeys[0x2C] = ev.buttonX;                      // Space
+        heldKeys[0xE0] = (ev.buttonR1 || ev.buttonR2);    // Left Ctrl (Doom shoot)
+        if (ev.buttonL1 || ev.buttonL2) heldKeys[0x2C] = true; // Space (Doom door open)
+
+        if (ev.buttonA || ev.buttonB || ev.buttonX || ev.buttonY || ev.dpadUp || ev.dpadDown || ev.dpadLeft || ev.dpadRight) {
+            keyEventAvailable = true;
+        }
+
+        // Analog stick navigation for desktop
+        if (!showDoom) {
+            int deadzone = 25;
+            if (abs(ev.leftX) > deadzone || abs(ev.leftY) > deadzone) {
+                int dx = (ev.leftX > 0) ? (ev.leftX - deadzone) : (ev.leftX + deadzone);
+                int dy = (ev.leftY > 0) ? (ev.leftY - deadzone) : (ev.leftY + deadzone);
+                usb_mouse_dx += dx / 16;
+                usb_mouse_dy += dy / 16;
+                lastMouseActivity = millis();
+                mouse_connected = true;
             }
-        };
-        usb_host_client_register(&client_config, &client_hdl);
-        
-        xTaskCreatePinnedToCore(usb_lib_task, "usb_events", 4096, NULL, 10, &daemon_task_hdl, 0);
-        Serial.println("[USB] Host Stack (+ Hub + Client) Installed OK.");
+        }
+    });
+
+    // 4. Consumer / Media Keys Callback
+    usbHost.onConsumerControl([](const EspUsbHostConsumerControlEvent &ev) {
+        if (!ev.pressed) return;
+        if (ev.usage == ESP_USB_HOST_CONSUMER_VOLUME_UP) {
+            audioSetVolume(audioVolume + 5);
+            desktopMessage = "Ses: %" + String(audioVolume);
+            desktopNeedsRedraw = true;
+        } else if (ev.usage == ESP_USB_HOST_CONSUMER_VOLUME_DOWN) {
+            audioSetVolume(audioVolume - 5);
+            desktopMessage = "Ses: %" + String(audioVolume);
+            desktopNeedsRedraw = true;
+        } else if (ev.usage == ESP_USB_HOST_CONSUMER_PLAY_PAUSE) {
+            audioPause();
+        }
+    });
+
+    // 5. Device Connection & Disconnection Notifications
+    usbHost.onDeviceConnected([](const EspUsbHostDeviceInfo &info) {
+        char buf[64];
+        snprintf(buf, sizeof(buf), "[USB] Device connected (Addr %d, VID 0x%04X, PID 0x%04X)", info.address, info.vid, info.pid);
+        logCat(LOG_INPUT, String(buf));
+        logToFile(String(buf));
+        desktopMessage = "USB Aygiti Baglandi";
+        desktopNeedsRedraw = true;
+    });
+
+    usbHost.onDeviceDisconnected([](const EspUsbHostDeviceInfo &info) {
+        logCat(LOG_INPUT, "[USB] Device disconnected.");
+        logToFile("[USB] Device disconnected.");
+        desktopMessage = "USB Aygiti Ayrildi";
+        desktopNeedsRedraw = true;
+        for (int i = 0; i < 256; i++) heldKeys[i] = false;
+        native_mouse_buttons = 0;
+        native_mouse_connected = false;
+        native_keyboard_connected = false;
+        syncInputConnections();
+        uint8_t combined = coproc_mouse_buttons | ble_mouse_buttons;
+        usb_left_button   = (combined & 0x01);
+        usb_right_button  = (combined & 0x02);
+        usb_middle_button = (combined & 0x04);
+    });
+
+    // 6. Launch EspUsbHost
+    EspUsbHostConfig cfg;
+    cfg.taskCore = 0;
+    cfg.taskPriority = 5;
+    cfg.taskStackSize = 6144;
+#ifdef VBUS_ENABLE_PIN
+    cfg.vbusPin = VBUS_ENABLE_PIN;
+#else
+    cfg.vbusPin = 21;
+#endif
+    cfg.enableVbus = true;
+
+    if (usbHost.begin(cfg)) {
+        logCat(LOG_INPUT, "[USB] Native EspUsbHost initialized successfully!");
+        logToFile("[USB] Native EspUsbHost initialized successfully!");
+    } else {
+        logCat(LOG_INPUT, "[USB] Native EspUsbHost initialization FAILED.");
+        logToFile("[USB] Native EspUsbHost initialization FAILED.");
     }
 }
+
 
 // ============================================================
 // processUSBInput — Her loop iterasyonunda çağrılır
 // ============================================================
+// pumpBlockingViewerInputs — Bloklayıcı BMP / Video döngülerinde
+// EyuMirror (UART+TCP), Leonardo Serial1, Native USB ve BLE
+// girdilerini canlı tutar ve EyuMirror ekran karesini aktarır.
+// ============================================================
+void pumpBlockingViewerInputs(bool sendMirrorFrame) {
+  // 1. EyuMirror gelen klavye/fare paketlerini oku (USB Serial + Wi-Fi TCP)
+  eyuMirrorProcessIncoming();
+
+  // 2. Arduino Leonardo Coprocessor UART paketlerini oku (Serial1: GPIO 3/46)
+  static String viewerSerial1Buf = "";
+  while (Serial1.available()) {
+    char c = (char)Serial1.read();
+    if (c == '\n') {
+      viewerSerial1Buf.trim();
+      if (viewerSerial1Buf.length() > 0) {
+        if (viewerSerial1Buf.startsWith("UR,")) {
+          lastUsbResponse = viewerSerial1Buf;
+          usbResponseReady = true;
+        } else {
+          processSerialInput(viewerSerial1Buf);
+        }
+      }
+      viewerSerial1Buf = "";
+    } else if (c != '\r') {
+      viewerSerial1Buf += c;
+      if (viewerSerial1Buf.length() > 256) viewerSerial1Buf = "";
+    }
+  }
+
+  // 3. Native USB OTG, BLE ve kuyruktaki tüm tuş/fare olaylarını işle
+  processUSBInput();
+
+  // 4. EyuMirror aktifse güncel BMP / Video karesini PC'ye gönder
+  if (sendMirrorFrame && isEyuMirrorActive()) {
+    eyuMirrorSendFrame();
+  }
+}
+
+// ============================================================
 void processUSBInput() {
-  // === BUTON DURUM GÜNCELLEMESi ===
-  // ÖNCE prev'i kaydet (eski değerden)
+  // === BUTON DURUM GÜNCELLEMESİ (Coprocessor + Native USB + BLE Birleşimi) ===
   prevLeftButton   = leftButton;
   prevRightButton  = rightButton;
   prevMiddleButton = middleButton;
-  // SONRA volatile BLE kaynağından oku
-  // (BLE task usb_left_button'u ISR gibi set ediyor)
-  leftButton   = usb_left_button;
-  rightButton  = usb_right_button;
-  middleButton = usb_middle_button;
 
-  // === FARE DELTA UYGULA ===
+  uint8_t combined = native_mouse_buttons | coproc_mouse_buttons | ble_mouse_buttons;
+  leftButton   = (combined & 0x01) || usb_left_button;
+  rightButton  = (combined & 0x02) || usb_right_button;
+  middleButton = (combined & 0x04) || usb_middle_button;
+
+  // === DOOM MODU: FARE DOOM MOTORUNA AKTARILIR (MASAÜSTÜ İŞLEMLERİ ASKIYA ALINIR) ===
+  if (showDoom) {
+    doom_mouse_buttons = (leftButton ? 1 : 0) | (rightButton ? 2 : 0) | (middleButton ? 4 : 0);
+    if (usb_mouse_dx != 0 || usb_mouse_dy != 0) {
+      doom_mouse_dx += usb_mouse_dx;
+      doom_mouse_dy += usb_mouse_dy;
+      usb_mouse_dx = 0;
+      usb_mouse_dy = 0;
+    }
+    // Klavye tamponunu tüket (Shift + Backspace Doom çıkış kontrolü için)
+    if (usb_keyboard_data_available) {
+      String buf = "";
+      if (systemMutex && xSemaphoreTakeRecursive(systemMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+        buf = usb_keyboard_buffer;
+        usb_keyboard_buffer = "";
+        usb_keyboard_data_available = false;
+        xSemaphoreGiveRecursive(systemMutex);
+      }
+      if (buf.length() > 0) {
+        int start = 0, end = buf.indexOf('\n');
+        while (end != -1) {
+          String k = buf.substring(start, end); k.trim();
+          if (k.length() > 0) processKeyboardInput(k);
+          start = end + 1;
+          end = buf.indexOf('\n', start);
+        }
+        if (start < buf.length()) {
+          String k = buf.substring(start); k.trim();
+          if (k.length() > 0) processKeyboardInput(k);
+        }
+      }
+    }
+    return;
+  }
+
+  // === TAM EKRAN BMP / VIDEO GÖRÜNTÜLEYİCİ OVERRIDE ===
+  // Masaüstü / EsDOS / File Manager fare ve klavye olaylarını bloke et,
+  // tüm tuşları yalnızca görüntüleyici/video kontrolüne yönlendir.
+  if (bmpPreviewActive || videoPlaying) {
+    usb_mouse_dx = 0;
+    usb_mouse_dy = 0;
+    usb_mouse_wheel = 0;
+
+    // BMP görüntüleyicide fare tıklaması da temiz çıkış yapsın
+    if (bmpPreviewActive && !videoPlaying) {
+      if ((leftButton && !prevLeftButton) || (rightButton && !prevRightButton)) {
+        viewerExitRequested = true;
+      }
+    }
+
+    if (usb_keyboard_data_available) {
+      String buf = "";
+      if (systemMutex && xSemaphoreTakeRecursive(systemMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+        buf = usb_keyboard_buffer;
+        usb_keyboard_buffer = "";
+        usb_keyboard_data_available = false;
+        xSemaphoreGiveRecursive(systemMutex);
+      }
+      if (buf.length() > 0) {
+        int start = 0, end = buf.indexOf('\n');
+        while (end != -1) {
+          String k = buf.substring(start, end); k.trim();
+          if (k.length() > 0) processKeyboardInput(k);
+          start = end + 1;
+          end = buf.indexOf('\n', start);
+        }
+        if (start < buf.length()) {
+          String k = buf.substring(start); k.trim();
+          if (k.length() > 0) processKeyboardInput(k);
+        }
+      }
+    }
+    return;
+  }
+
+  // === FARE DELTA UYGULA (Dinamik Ekran Duyarlılığı & Alt-Piksel Akümülatörü) ===
+  static float mouseSubX = 0.0f;
+  static float mouseSubY = 0.0f;
+
   bool mouseMoved = (usb_mouse_dx != 0 || usb_mouse_dy != 0);
   if (mouseMoved) {
-    mouseX = constrain(mouseX + usb_mouse_dx, 0, SCREEN_WIDTH  - 1);
-    mouseY = constrain(mouseY + usb_mouse_dy, 0, SCREEN_HEIGHT - 1);
+    // Ekrana göre dinamik hassasiyet:
+    // Standart optik fareler yüksek DPI değerine sahiptir.
+    // Dikey eksen (SCREEN_HEIGHT = 240px) yataya göre çok dar olduğundan,
+    // yukarı-aşağı hareketler ekrana oranlanarak dinamik olarak frenlenir.
+    // Alt-piksel akümülatörü sayesinde mikro hareketler kaybolmaz ve pürüzsüzleşir.
+    float scaleX = (SCREEN_WIDTH <= 320) ? 0.60f : 0.85f;
+    float scaleY = ((float)SCREEN_HEIGHT / 480.0f) * 0.35f;
+
+    mouseSubX += (float)usb_mouse_dx * scaleX;
+    mouseSubY += (float)usb_mouse_dy * scaleY;
+
+    int moveX = (int)mouseSubX;
+    int moveY = (int)mouseSubY;
+
+    mouseSubX -= (float)moveX;
+    mouseSubY -= (float)moveY;
+
+    if (moveX != 0 || moveY != 0) {
+      mouseX = constrain(mouseX + moveX, 0, SCREEN_WIDTH  - 1);
+      mouseY = constrain(mouseY + moveY, 0, SCREEN_HEIGHT - 1);
+    }
+
     usb_mouse_dx = 0;
     usb_mouse_dy = 0;
     lastMouseActivity = millis();
+    if (externalAppNeedsRedrawOnMouseMove()) {
+      desktopNeedsRedraw = true;
+    }
+    if (focusedWindowIndex != -1 && strcmp(windows[focusedWindowIndex].appName, "Browser") == 0) {
+      if (handleWebBrowserMouseMove(windows[focusedWindowIndex], mouseX, mouseY)) {
+        desktopNeedsRedraw = true;
+      }
+    } else if (focusedWindowIndex != -1 && strcmp(windows[focusedWindowIndex].appName, "File Manager") == 0) {
+      if (handleFileManagerMouseMove(windows[focusedWindowIndex], mouseX, mouseY)) {
+        desktopNeedsRedraw = true;
+      }
+    }
     // Desktop modunda ikon hover güncellenmesi için full redraw
     // Menüde bunu renderMenu zaten yapıyor
     // File Manager context menu hover
@@ -194,18 +400,64 @@ void processUSBInput() {
     }
   }
 
+  // === FARE TEKERLEĞİ (WHEEL) YÖNETİMİ ===
+  if (usb_mouse_wheel != 0) {
+    lastMouseActivity = millis();
+    if (focusedWindowIndex != -1 && strcmp(windows[focusedWindowIndex].appName, "Logs") == 0) {
+      extern int logsScrollOffset;
+      if (usb_mouse_wheel > 0) logsScrollOffset += 2;
+      else if (logsScrollOffset >= 2) logsScrollOffset -= 2;
+      else logsScrollOffset = 0;
+    } else if (focusedWindowIndex != -1 && strcmp(windows[focusedWindowIndex].appName, "Tasks") == 0) {
+      if (usb_mouse_wheel > 0 && taskManagerScrollOffset > 0) taskManagerScrollOffset--;
+      else if (usb_mouse_wheel < 0) taskManagerScrollOffset++;
+    } else if (focusedWindowIndex != -1 && strcmp(windows[focusedWindowIndex].appName, "Market") == 0) {
+      if (usb_mouse_wheel > 0 && marketScrollOffset > 0) marketScrollOffset--;
+      else if (usb_mouse_wheel < 0) marketScrollOffset++;
+    } else if (focusedWindowIndex != -1 && strcmp(windows[focusedWindowIndex].appName, "Browser") == 0) {
+      handleWebBrowserWheel(usb_mouse_wheel);
+    } else if (focusedWindowIndex != -1 && strcmp(windows[focusedWindowIndex].appName, "File Manager") == 0) {
+      handleFileManagerWheel(usb_mouse_wheel);
+    } else if (focusedWindowIndex == -1 || windowCount == 0) {
+      extern int desktopPage, getItemsPerPage(), getTotalDesktopPages();
+      int totalPages = getTotalDesktopPages();
+      if (totalPages > 1 && !mouseMoved) {
+        static uint32_t lastDesktopPageWheel = 0;
+        if (millis() - lastDesktopPageWheel > 280) {
+          if (usb_mouse_wheel > 0 && desktopPage > 0) {
+            desktopPage--;
+            selectedDesktopIndex = desktopPage * getItemsPerPage();
+            lastDesktopPageWheel = millis();
+          } else if (usb_mouse_wheel < 0 && desktopPage < totalPages - 1) {
+            desktopPage++;
+            selectedDesktopIndex = desktopPage * getItemsPerPage();
+            lastDesktopPageWheel = millis();
+          }
+        }
+      }
+    }
+    usb_mouse_wheel = 0;
+    desktopNeedsRedraw = true;
+  }
+
   // === PENCERE SÜRÜKLEME (continuous, fillScreen YOK) ===
   if (leftButton && wm_drag_idx >= 0 && wm_drag_idx < windowCount) {
     Window &dw = windows[wm_drag_idx];
-    // Eski konumu kaydet (ghost silme için)
-    dw.prevX = dw.x;  dw.prevY = dw.y;
-    dw.prevW = dw.w;  dw.prevH = dw.h;
-    // Yeni konum
-    dw.x = constrain(mouseX - wm_drag_ox, 0, SCREEN_WIDTH  - dw.w);
-    dw.y = constrain(mouseY - wm_drag_oy, STATUS_BAR_HEIGHT, SCREEN_HEIGHT - 20);
-    dw.needsRedraw = true;
-    dw.dirtyRect   = true;   // fillScreen olmadan sadece pencere yenile
-    // desktopNeedsRedraw YOK — fillScreen tetiklenmesin!
+    int newX = constrain(mouseX - wm_drag_ox, 0, SCREEN_WIDTH  - dw.w);
+    int newY = constrain(mouseY - wm_drag_oy, STATUS_BAR_HEIGHT, SCREEN_HEIGHT - 20);
+
+    if (newX != dw.x || newY != dw.y) {
+      // Eski konumu dirty rect olarak anında PSRAM/VGA üzerinden geri yükle (Hayalet temizleme)
+      restoreDesktopRect(dw.x, dw.y, dw.w, dw.h);
+
+      dw.prevX = dw.x;  dw.prevY = dw.y;
+      dw.prevW = dw.w;  dw.prevH = dw.h;
+      dw.x = newX;
+      dw.y = newY;
+      dw.needsRedraw = true;
+      dw.dirtyRect   = true;   // fillScreen olmadan sadece pencere yenile
+      // desktopNeedsRedraw YOK — fillScreen tetiklenmesin!
+    }
   } else if (!leftButton) {
     if (wm_drag_idx >= 0) {
       // Drag bitti: tam ekran yenile (ghost temizle)
@@ -269,12 +521,26 @@ void processUSBInput() {
 
 // ── Event Handlers ──
 void onMouseEvent(uint8_t buttons, int8_t x, int8_t y, int8_t wheel, int8_t horiz) {
-    usb_mouse_dx += x;
-    usb_mouse_dy += y;
-    usb_left_button = (buttons & 0x01);
-    usb_right_button = (buttons & 0x02);
-    usb_middle_button = (buttons & 0x04);
-    mouse_connected = true;
+    native_mouse_buttons = (buttons & 0x07);
+    uint8_t combined = native_mouse_buttons | coproc_mouse_buttons | ble_mouse_buttons;
+    usb_left_button   = (combined & 0x01);
+    usb_right_button  = (combined & 0x02);
+    usb_middle_button = (combined & 0x04);
+
+    if (showDoom) {
+        doom_mouse_dx += x;
+        doom_mouse_dy += y;
+        doom_mouse_buttons = combined & 0x07;
+    } else {
+        usb_mouse_dx += x;
+        usb_mouse_dy += y;
+        usb_mouse_wheel += wheel;
+        if (wheel != 0) {
+            desktopNeedsRedraw = true;
+        }
+    }
+    native_mouse_connected = true;
+    syncInputConnections();
     lastMouseActivity = millis();
 }
 
@@ -289,32 +555,59 @@ void onKeyboardEvent(uint8_t modifiers, uint8_t key_code) {
     } 
     // 2. Rakamlar (1-9, 0)
     else if (key_code >= 0x1E && key_code <= 0x27) {
-        if (key_code == 0x27) kStr = "0";
-        else kStr = String((char)('1' + (key_code - 0x1E)));
+        bool shift = (modifiers & 0x22);
+        const char digits[] = "1234567890";
+        const char shiftDigits[] = "!@#$%^&*()";
+        int idx = (key_code == 0x27) ? 9 : (key_code - 0x1E);
+        kStr = String(shift ? shiftDigits[idx] : digits[idx]);
     }
-    // 3. Özel Tuşlar (EyuScript Eşleşmesi İçin Temiz İsimler)
-    else if (key_code == 0x28) kStr = "enter";     // ENTER
-    else if (key_code == 0x2A) kStr = "backspace"; // BACKSPACE
-    else if (key_code == 0x29) kStr = "escape";    // ESC
-    else if (key_code == 0x2C) kStr = " ";        // SPACE
+    // 3. Özel Tuşlar
+    else if (key_code == 0x28) kStr = "enter";
+    else if (key_code == 0x29) kStr = "escape";
+    else if (key_code == 0x2A) kStr = "backspace";
+    else if (key_code == 0x2B) kStr = "tab";
+    else if (key_code == 0x2C) kStr = "space";
+    else if (key_code == 0x2D) kStr = (modifiers & 0x22) ? "_" : "-";
+    else if (key_code == 0x2E) kStr = (modifiers & 0x22) ? "+" : "=";
+    else if (key_code == 0x2F) kStr = (modifiers & 0x22) ? "{" : "[";
+    else if (key_code == 0x30) kStr = (modifiers & 0x22) ? "}" : "]";
+    else if (key_code == 0x31) kStr = (modifiers & 0x22) ? "|" : "\\";
+    else if (key_code == 0x33) kStr = (modifiers & 0x22) ? ":" : ";";
+    else if (key_code == 0x34) kStr = (modifiers & 0x22) ? "\"" : "'";
+    else if (key_code == 0x36) kStr = (modifiers & 0x22) ? "<" : ",";
+    else if (key_code == 0x37) kStr = (modifiers & 0x22) ? ">" : ".";
+    else if (key_code == 0x38) kStr = (modifiers & 0x22) ? "?" : "/";
+    else if (key_code == 0x4F) kStr = "right";
+    else if (key_code == 0x50) kStr = "left";
+    else if (key_code == 0x51) kStr = "down";
+    else if (key_code == 0x52) kStr = "up";
     // 4. F Tuşları (F1-F12)
     else if (key_code >= 0x3A && key_code <= 0x45) {
         kStr = String("f") + String(key_code - 0x39);
     }
     
+    heldKeys[key_code] = true;
+    lastKeyDownHID = key_code;
+    keyEventAvailable = true;
+    coproc_keyboard_connected = true;
+    syncInputConnections();
+    lastKeyboardActivity = millis();
+
     if (kStr.length() > 0) {
-        // EyuScript VM için tamponu DOĞRUDAN doldur ve bayrağı kaldır!
+        // EyuScript VM için tamponu doldur
         scriptKeyBuffer = kStr;
         scriptKeyAvailable = true;
-        lastKeyDownHID = key_code;
 
-        // Sistemin genel buffer'ı için
-        String finalBuffer = "MOD:0x" + String(modifiers, HEX) + ":" + kStr;
+        String finalBuffer = "";
+        if (modifiers != 0) {
+            finalBuffer = "MOD:0x" + String(modifiers, HEX) + ":" + kStr;
+        } else {
+            finalBuffer = kStr;
+        }
+
         if (systemMutex && xSemaphoreTakeRecursive(systemMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
             usb_keyboard_buffer += finalBuffer + "\n";
             usb_keyboard_data_available = true;
-            lastKeyboardActivity = millis();
-            keyboard_connected = true;
             xSemaphoreGiveRecursive(systemMutex);
         }
     }
@@ -329,6 +622,7 @@ void handleMouseClick() {
   lastMouseActivity = millis();
 
   // --- Tam ekran modlar önce kontrol et ---
+  if (showDoom)      return;        // Doom tam ekran — desktop tıklaması yok
   if (runningScript) return;        // Script aktif — tıklamayı yutma
   if (showEyuditor)  return;        // Editör tam ekran — mouse yok say
   if (showEsdos)     return;        // Terminal tam ekran — mouse yok say
@@ -490,10 +784,16 @@ void handleMouseClick() {
       if (strcmp(w.appName, "Tasks") == 0) {
         int ox = w.x + 2, oy = w.y + 24;
         int tw = w.w - 4;
-        // Tab bar is 16px high at top of content area
-        if (mouseY >= oy && mouseY <= oy + 16) {
-          if (mouseX < ox + tw / 2) taskManagerTabGlobal = 0;  // FreeRTOS tab
-          else                       taskManagerTabGlobal = 1;  // BG Scripts tab
+        // Tab bar is 18px high at top of content area (4 tabs: Tasks, Memory, Modules, Scripts)
+        if (mouseY >= oy && mouseY <= oy + 18) {
+          int tabW = tw / 4;
+          if (tabW > 0) {
+            int clicked = (mouseX - ox) / tabW;
+            if (clicked >= 0 && clicked < 4) {
+              taskManagerTabGlobal = clicked;
+              taskManagerScrollOffset = 0;
+            }
+          }
           desktopNeedsRedraw = true;
           wm_click_used = true;
           return;
@@ -516,20 +816,15 @@ void handleMouseClick() {
       }
       if (strcmp(w.appName, "Display") == 0) {
         int ox = w.x + 2, oy = w.y + 24, winW = w.w - 4;
-        int cols = (winW > 300) ? 2 : 1;
-        int itemsPerCol = (8 + cols - 1) / cols;
-        for (int i = 0; i < 8; i++) {
-          int col = i / itemsPerCol;
-          int row = i % itemsPerCol;
-          int colWidth = (winW - 30) / cols;
-          int rx = ox + 15 + col * colWidth, ry = oy + 35 + row * 20;
-          if (mouseX >= rx && mouseX <= rx + colWidth - 10 && mouseY >= ry && mouseY <= ry + 18) {
+        for (int i = 0; i < 5; i++) {
+          int rx = ox + 15, ry = oy + 32 + i * 22;
+          if (mouseX >= rx && mouseX <= rx + winW - 30 && mouseY >= ry && mouseY <= ry + 20) {
             changeResolution(i, useDoubleBuffering);
             desktopNeedsRedraw = true; return;
           }
         }
-        int tx = ox + 15, ty = oy + w.h - 26 - 35;
-        if (mouseX >= tx && mouseX <= tx + winW - 30 && mouseY >= ty && mouseY <= ty + 20) {
+        int tx = ox + 15, ty = oy + w.h - 26 - 32;
+        if (mouseX >= tx && mouseX <= tx + winW - 24 && mouseY >= ty && mouseY <= ty + 20) {
           useDoubleBuffering = !useDoubleBuffering;
           changeResolution(currentResolutionIndex, useDoubleBuffering);
           desktopNeedsRedraw = true; return;
@@ -544,9 +839,66 @@ void handleMouseClick() {
           toggleBluetoothService(!btServiceActive);
           desktopNeedsRedraw = true; return;
         }
+      } else if (strcmp(w.appName, "FTP") == 0) {
+        int ox = w.x + 2, oy = w.y + 24;
+        int innerW = w.w - 4;
+        int btnW = (innerW - 16) / 2;
+        int btnH = 22;
+        int by = oy + 6 + 28 + 66; // oy + 100
+        // Sol Buton: Başlat / Durdur
+        if (mouseX >= ox + 4 && mouseX <= ox + 4 + btnW && mouseY >= by && mouseY <= by + btnH) {
+          if (ftpRunning) stopFtpServer(); else startFtpServer();
+          desktopNeedsRedraw = true; wm_click_used = true; return;
+        }
+        // Sağ Buton: Debug
+        if (mouseX >= ox + 4 + btnW + 8 && mouseX <= ox + 4 + btnW * 2 + 8 && mouseY >= by && mouseY <= by + btnH) {
+          ftpDebugMode = !ftpDebugMode;
+          desktopNeedsRedraw = true; wm_click_used = true; return;
+        }
+      } else if (strcmp(w.appName, "Mirror") == 0 || strcmp(w.appName, "EyuMirror") == 0) {
+        int ox = w.x + 2, oy = w.y + 24;
+        int innerW = w.w - 4;
+        int cardW = (innerW - 12) / 2;
+        int by = oy + 6 + 26 + 50; // oy + 82
+        // Sol Buton: UART
+        if (mouseX >= ox + 8 && mouseX <= ox + 8 + cardW - 16 && mouseY >= by && mouseY <= by + 22) {
+          if (isEyuMirrorSerialActive()) stopEyuMirror(); else startEyuMirror();
+          desktopNeedsRedraw = true; wm_click_used = true; return;
+        }
+        // Sağ Buton: TCP
+        int rightX = ox + 4 + cardW + 4;
+        if (mouseX >= rightX + 6 && mouseX <= rightX + 6 + cardW - 16 && mouseY >= by && mouseY <= by + 22) {
+          if (isEyuMirrorTcpActive() || isEyuMirrorTcpServerRunning()) stopEyuMirrorTcp(); else startEyuMirrorTcp();
+          desktopNeedsRedraw = true; wm_click_used = true; return;
+        }
       } else if (strcmp(w.appName, "Market") == 0) {
         handleMarketClick(mouseX, mouseY);
         desktopNeedsRedraw = true; return;
+      } else if (strcmp(w.appName, "Browser") == 0) {
+        handleWebBrowserClick(w, mouseX, mouseY);
+        wm_click_used = true;
+        desktopNeedsRedraw = true; return;
+      } else if (strcmp(w.appName, "File Manager") == 0) {
+        bool ctrlHeld  = heldKeys[0xE0] || heldKeys[0xE4];
+        bool shiftHeld = heldKeys[0xE1] || heldKeys[0xE5];
+        handleFileManagerClick(w, mouseX, mouseY, ctrlHeld, shiftHeld);
+        wm_click_used = true;
+        desktopNeedsRedraw = true; return;
+      } else if (strcmp(w.appName, "Retro") == 0) {
+        int ox = w.x + 2, oy = w.y + 24;
+        extern int retroRomCount, retroSelectedRom;
+        extern String retroRomPaths[16];
+        extern void openRetro(String romPath);
+        for (int r = 0; r < retroRomCount; r++) {
+          int ry = oy + 42 + r * 20;
+          if (mouseY >= ry && mouseY <= ry + 18) {
+            retroSelectedRom = r;
+            closeWindow(i);
+            openRetro(retroRomPaths[r]);
+            desktopNeedsRedraw = true;
+            return;
+          }
+        }
       }
 
       desktopNeedsRedraw = true;
@@ -601,6 +953,12 @@ ParsedKey parseKey(String rawKey) {
   else if (checkKey == "down" || actualKey == "0x51") { pk.isArrow = true; pk.arrowDirection = 1; pk.normalizedKey = "DOWN"; }
   else if (checkKey == "left" || actualKey == "0x50") { pk.isArrow = true; pk.arrowDirection = 2; pk.normalizedKey = "LEFT"; }
   else if (checkKey == "right"|| actualKey == "0x4F") { pk.isArrow = true; pk.arrowDirection = 3; pk.normalizedKey = "RIGHT"; }
+  else if (checkKey == "home" || actualKey == "0x4A") { pk.normalizedKey = "HOME"; }
+  else if (checkKey == "pgup" || checkKey == "pageup"   || actualKey == "0x4B") { pk.normalizedKey = "PGUP"; }
+  else if (checkKey == "end"  || actualKey == "0x4D") { pk.normalizedKey = "END"; }
+  else if (checkKey == "pgdn" || checkKey == "pagedown" || actualKey == "0x4E") { pk.normalizedKey = "PGDN"; }
+  else if (checkKey == "del"  || checkKey == "delete"   || actualKey == "0x4C") { pk.normalizedKey = "DEL"; }
+  else if (checkKey == "menu" || checkKey == "apps"     || actualKey == "0x65") { pk.normalizedKey = "MENU"; }
   else if (actualKey == "0x3A") { pk.normalizedKey = "F1"; }
   else if (actualKey == "0x3B") { pk.normalizedKey = "F2"; }
   else if (actualKey == "0x3C") { pk.normalizedKey = "F3"; }
@@ -654,15 +1012,36 @@ void processKeyboardInput(String line) {
     return;
   }
 
+  // Retro Game Boy engine bypass
+  if (showRetro) {
+    if (pk.isEscape || heldKeys[0x29]) {
+      extern void closeRetro();
+      closeRetro();
+      return;
+    }
+    return;
+  }
+
   // GSOD (Global Green Screen of Death) kontrolü
   if (systemInErrorState) {
-    if (pk.normalizedKey == "r" || pk.normalizedKey == "R" || pk.normalizedKey == "0x15") {
-      Serial.println("[SYS] Restarting via R key...");
-      Serial.flush();
+    if (pk.normalizedKey == "m" || pk.normalizedKey == "M" || pk.printableChar == 'm' || pk.printableChar == 'M') {
+      sdMode = (sdMode + 1) % 3;
+      saveSettings();
+      const char* modeNames[] = {"SPI", "SDMMC 1-Bit", "SDMMC 4-Bit"};
+      char gBuf[128];
+      snprintf(gBuf, sizeof(gBuf), "[GSOD-USB] SD Mode changed to: %s. Retrying...", modeNames[sdMode]);
+      logToFile(String(gBuf));
+      extern void retrySDCard();
+      retrySDCard();
+      showSystemError(gsodTitle, gsodMessage);
+      return;
+    }
+    if (pk.normalizedKey == "r" || pk.normalizedKey == "R" || pk.normalizedKey == "0x15" || pk.printableChar == 'r' || pk.printableChar == 'R' || heldKeys[0x15]) {
+      logToFile("[SYS] Restarting via R key...");
       delay(50);
       ESP.restart();
     }
-    if (pk.isEscape) {
+    if (pk.isEscape || pk.normalizedKey == "escape" || heldKeys[0x29]) {
       showEsdos = true;
       currentApp = "EsDOS";
       extern bool esdosNeedsRedraw, desktopNeedsRedraw;
@@ -704,16 +1083,48 @@ void processKeyboardInput(String line) {
     }
   }
 
+  // Tam ekran Video / BMP Görüntüleyici tuş override (tüm kaynaklar: USB, EyuMirror, Leonardo, BLE)
+  if (bmpPreviewActive || videoPlaying) {
+    bool isEscOrQuit = pk.isEscape || pk.isBackspace ||
+                       pk.normalizedKey == "escape" || pk.normalizedKey == "ESCAPE" ||
+                       pk.normalizedKey == "0x29" ||
+                       pk.normalizedKey == "q" || pk.normalizedKey == "Q" ||
+                       pk.printableChar == 'q' || pk.printableChar == 'Q' ||
+                       heldKeys[0x29];
+    bool isPauseKey = pk.isEnter ||
+                      pk.normalizedKey == " " || pk.normalizedKey == "space" ||
+                      pk.normalizedKey == "SPACE" || pk.normalizedKey == "0x2C" ||
+                      pk.normalizedKey == "p" || pk.normalizedKey == "P" ||
+                      pk.printableChar == ' ' || pk.printableChar == 'p' || pk.printableChar == 'P' ||
+                      heldKeys[0x2C];
+
+    if (videoPlaying) {
+      if (isEscOrQuit) {
+        viewerExitRequested = true;
+      } else if (isPauseKey) {
+        viewerPauseToggleRequested = true;
+      }
+    } else {
+      // BMP Görüntüleyici: ESC / Q / Backspace / Enter / Space ile çıkış
+      if (isEscOrQuit || isPauseKey) {
+        viewerExitRequested = true;
+      }
+    }
+    return;
+  }
+
   // EyuScript tam ekran modu çıkış kontrolü
   if (runningScript) {
-    if (pk.isEscape) {
+    if (pk.isEscape || pk.normalizedKey == "escape" || heldKeys[0x29]) {
       runningScript = false;
       addEsdosOutput("--- Script durduruldu (ESC) ---");
       esdosNeedsRedraw = true;
       desktopNeedsRedraw = true;
     } else {
-      scriptKeyBuffer = pk.normalizedKey;
-      scriptKeyAvailable = true;
+      if (pk.normalizedKey.length() > 0) {
+        scriptKeyBuffer = pk.normalizedKey;
+        scriptKeyAvailable = true;
+      }
     }
     return;
   }
@@ -723,6 +1134,11 @@ void processKeyboardInput(String line) {
     handleVirtualKeyboardInput(pk);
   } else if (showEyuditor) {
     if (pk.isCtrl && (pk.normalizedKey == "s" || pk.normalizedKey == "S")) saveEyuditor();
+    else if (pk.isCtrl && (pk.normalizedKey == "w" || pk.normalizedKey == "W")) {
+      eyuditorWordWrap = !eyuditorWordWrap;
+      saveSettings();
+      eyuditorNeedsRedraw = true;
+    }
     else handleEyuditorInputKey(pk);
   } else if (showFileManager) {
     handleFileManagerInputKey(pk);
@@ -731,15 +1147,13 @@ void processKeyboardInput(String line) {
   } else if (focusedWindowIndex != -1) {
     String app = windows[focusedWindowIndex].appName;
     if (pk.isEscape) {
-      if (app == "Eyudio" && eyudioFullscreenQR) {
-        eyudioFullscreenQR = false;
-        desktopNeedsRedraw = true;
-        return;
-      }
+      if (handleExternalAppEscape(app)) return;
+      if (app == "Browser" && handleWebBrowserEscape()) return;
+      if (app == "File Manager" && handleFileManagerEscape()) return;
       closeWindow(focusedWindowIndex);
       return;
     }
-    if      (app == "Eyudio")       handleEyudioInputKey(pk);
+    if      (handleExternalAppInputKey(app, pk)) { /* handled by external plugin */ }
     else if (app == "Eyuditor")     handleEyuditorInputKey(pk);
 
     else if (app == "esdos")        handleEsdosInputKey(pk);
@@ -748,16 +1162,57 @@ void processKeyboardInput(String line) {
     else if (app == "System Logs")  handleSystemLogsInput(pk);
     else if (app == "Display")      handleDisplayInputKey(pk);
     else if (app == "Tasks") {
-      if (pk.normalizedKey == "\t" || pk.normalizedKey == "TAB") {
-        taskManagerTabGlobal = (taskManagerTabGlobal + 1) % 2;
+      if (pk.normalizedKey == "\t" || pk.normalizedKey == "TAB" ||
+          pk.normalizedKey == "RIGHT" || (pk.isArrow && pk.arrowDirection == 3)) {
+        taskManagerTabGlobal = (taskManagerTabGlobal + 1) % 4;
+        taskManagerScrollOffset = 0;
+        desktopNeedsRedraw = true;
+      } else if (pk.normalizedKey == "LEFT" || (pk.isArrow && pk.arrowDirection == 2)) {
+        taskManagerTabGlobal = (taskManagerTabGlobal + 3) % 4;
+        taskManagerScrollOffset = 0;
+        desktopNeedsRedraw = true;
+      } else if (pk.normalizedKey == "UP" || (pk.isArrow && pk.arrowDirection == 0)) {
+        if (taskManagerScrollOffset > 0) taskManagerScrollOffset--;
+        desktopNeedsRedraw = true;
+      } else if (pk.normalizedKey == "DOWN" || (pk.isArrow && pk.arrowDirection == 1)) {
+        taskManagerScrollOffset++;
         desktopNeedsRedraw = true;
       }
     }
     else if (app == "Doom")         handleDoomInput(pk);
     else if (app == "Market")       handleMarketInput(pk);
+    else if (app == "Logs") {
+      extern void handleLogsWindowInput(ParsedKey key);
+      handleLogsWindowInput(pk);
+    }
+    else if (app == "Retro") {
+      extern void handleRetroWindowInput(ParsedKey key);
+      handleRetroWindowInput(pk);
+    }
     else if (app == "Browser") {
-      if (pk.normalizedKey == "UP")   { if (webBrowserScrollY > 100) webBrowserScrollY -= 100; else webBrowserScrollY = 0; desktopNeedsRedraw = true; }
-      if (pk.normalizedKey == "DOWN") { webBrowserScrollY += 100; desktopNeedsRedraw = true; }
+      handleWebBrowserInputKey(pk);
+    }
+    else if (app == "FTP") {
+      if (pk.normalizedKey == " " || pk.normalizedKey == "SPACE" || pk.normalizedKey == "ENTER") {
+        if (ftpRunning) stopFtpServer(); else startFtpServer();
+        desktopNeedsRedraw = true;
+      } else if (pk.normalizedKey == "d" || pk.normalizedKey == "D") {
+        ftpDebugMode = !ftpDebugMode;
+        desktopNeedsRedraw = true;
+      }
+    }
+    else if (app == "Mirror" || app == "EyuMirror") {
+      if (pk.normalizedKey == "u" || pk.normalizedKey == "U") {
+        if (isEyuMirrorSerialActive()) stopEyuMirror(); else startEyuMirror();
+        desktopNeedsRedraw = true;
+      } else if (pk.normalizedKey == "t" || pk.normalizedKey == "T") {
+        if (isEyuMirrorTcpActive() || isEyuMirrorTcpServerRunning()) stopEyuMirrorTcp(); else startEyuMirrorTcp();
+        desktopNeedsRedraw = true;
+      } else if (pk.normalizedKey == " " || pk.normalizedKey == "SPACE" || pk.normalizedKey == "ENTER") {
+        if (isEyuMirrorActive()) { stopEyuMirror(); stopEyuMirrorTcp(); }
+        else { startEyuMirror(); startEyuMirrorTcp(); }
+        desktopNeedsRedraw = true;
+      }
     }
   } else if (inMenu) {
     handleMenuInput(pk, line);
@@ -783,17 +1238,56 @@ void processKeyboardInput(String line) {
 void processSerialInput(String line) {
   if (line.length() == 0) return;
 
-  // ── Fare hareketi: M,dx,dy ─────────────────────────────────
+  // ── Mutlak fare konumu: MA,x,y (EyuMirror) ──────────────────
+  if (line.startsWith("MA,")) {
+    int c1 = line.indexOf(',');
+    int c2 = line.indexOf(',', c1 + 1);
+    if (c1 != -1 && c2 != -1) {
+      int mx = line.substring(c1 + 1, c2).toInt();
+      int my = line.substring(c2 + 1).toInt();
+      if (mx >= 0 && mx < SCREEN_WIDTH) mouseX = mx;
+      if (my >= 0 && my < SCREEN_HEIGHT) mouseY = my;
+      lastMouseActivity = millis();
+      mouse_connected = true;
+    }
+    return;
+  }
+
+  // ── Fare hareketi: M,dx,dy veya M,dx,dy,wheel ─────────────────
   if (line.startsWith("M,")) {
     int c1 = line.indexOf(',');
     int c2 = line.indexOf(',', c1 + 1);
     if (c1 != -1 && c2 != -1) {
       int dx = line.substring(c1 + 1, c2).toInt();
-      int dy = line.substring(c2 + 1).toInt();
-      usb_mouse_dx += dx;
-      usb_mouse_dy += dy;
+      int c3 = line.indexOf(',', c2 + 1);
+      int dy = (c3 != -1) ? line.substring(c2 + 1, c3).toInt() : line.substring(c2 + 1).toInt();
+      if (c3 != -1) {
+        int wheel = line.substring(c3 + 1).toInt();
+        usb_mouse_wheel += wheel;
+      }
+      if (showDoom) {
+        doom_mouse_dx += dx;
+        doom_mouse_dy += dy;
+      } else {
+        usb_mouse_dx += dx;
+        usb_mouse_dy += dy;
+      }
+      coproc_mouse_connected = true;
+      syncInputConnections();
       lastMouseActivity = millis();
-      mouse_connected = true;
+    }
+    return;
+  }
+
+  // ── Fare tekerleği: MW,wheel ─────────────────────────────────
+  if (line.startsWith("MW,")) {
+    int c1 = line.indexOf(',');
+    if (c1 != -1) {
+      int wheel = line.substring(c1 + 1).toInt();
+      usb_mouse_wheel += wheel;
+      coproc_mouse_connected = true;
+      syncInputConnections();
+      lastMouseActivity = millis();
     }
     return;
   }
@@ -807,11 +1301,24 @@ void processSerialInput(String line) {
       int  btn   = line.substring(c1 + 1, c2).toInt(); // 1=sol 2=sağ 4=orta
       bool state = (line.substring(c2 + 1).toInt() == 1);
 
-      if      (btn == 1) usb_left_button   = state;
-      else if (btn == 2) usb_right_button  = state;
-      else if (btn == 4) usb_middle_button = state;
+      if (state) {
+        coproc_mouse_buttons |= (uint8_t)btn;
+      } else {
+        coproc_mouse_buttons &= ~((uint8_t)btn);
+      }
 
-      mouse_connected = true;
+      uint8_t combined = native_mouse_buttons | coproc_mouse_buttons | ble_mouse_buttons;
+      usb_left_button   = (combined & 0x01);
+      usb_right_button  = (combined & 0x02);
+      usb_middle_button = (combined & 0x04);
+
+      if (showDoom) {
+        doom_mouse_buttons = combined & 0x07;
+      }
+
+      coproc_mouse_connected = true;
+      syncInputConnections();
+      lastMouseActivity = millis();
     }
     return;
   }
@@ -830,7 +1337,8 @@ void processSerialInput(String line) {
     uint8_t hid   = (uint8_t)strtol(line.substring(c2+1, c3).c_str(), NULL, 16);
     uint8_t ascii = (uint8_t)line.substring(c3+1).toInt();
 
-    keyboard_connected = true;
+    coproc_keyboard_connected = true;
+    syncInputConnections();
     lastKeyboardActivity = millis();
 
     // Held-Keys Takibi
@@ -880,6 +1388,36 @@ void processSerialInput(String line) {
     }
 
     if (keyStr.isEmpty()) return; // Tanınmayan tuş — yok say
+
+    // GSOD (Hata Ekranı) Acil Tuş Kontrolü (Buffer beklemeden anında müdahale)
+    if (systemInErrorState) {
+      if (ascii == 'm' || ascii == 'M' || hid == 0x10) { // 'm' veya HID 0x10 (M key)
+        sdMode = (sdMode + 1) % 3;
+        saveSettings();
+        const char* modeNames[] = {"SPI", "SDMMC 1-Bit", "SDMMC 4-Bit"};
+        char gBuf[128];
+        snprintf(gBuf, sizeof(gBuf), "[GSOD-UART] SD Mode changed to: %s. Retrying...", modeNames[sdMode]);
+        logToFile(String(gBuf));
+        extern void retrySDCard();
+        retrySDCard();
+        showSystemError(gsodTitle, gsodMessage);
+        return;
+      }
+      if (ascii == 'r' || ascii == 'R' || hid == 0x15) { // 'r' veya HID 0x15 (R key)
+        logToFile("[SYS] Emergency Restart via Leonardo R key...");
+        delay(50);
+        ESP.restart();
+      }
+      if (hid == 0x29 || ascii == 27) { // ESC key
+        systemInErrorState = false;
+        showEsdos = true;
+        currentApp = "EsDOS";
+        extern bool esdosNeedsRedraw, desktopNeedsRedraw;
+        esdosNeedsRedraw = true;
+        desktopNeedsRedraw = true;
+        return;
+      }
+    }
 
     // Modifier öneki ekle (mevcut parseKey sistemi ile uyumlu)
     String finalLine = "";
@@ -1067,12 +1605,51 @@ void processSerialInput(String line) {
     return;
   }
 
-  // ── Cihaz bağlantı durumu: ST,CON,0/1 ────────────────────
+  // ── Cihaz bağlantı durumu: ST,CON, ST,KBD, ST,MSE ────────
+  if (line.startsWith("ST,KBD,")) {
+    bool connected = line.endsWith("1");
+    coproc_keyboard_connected = connected;
+    syncInputConnections();
+    logToFile(connected ? "[Coprocessor] Klavye Baglandi" : "[Coprocessor] Klavye Ayrildi");
+    if (connected) {
+      uint32_t pink = statusLED.Color(255, 20, 147); // Pink/Pembe
+      blinkStatusLED(pink, 1, 150); // 1 kere Pembe Blink
+    }
+    return;
+  }
+
+  if (line.startsWith("ST,MSE,")) {
+    bool connected = line.endsWith("1");
+    coproc_mouse_connected = connected;
+    if (!connected) {
+      coproc_mouse_buttons = 0;
+      uint8_t combined = native_mouse_buttons | ble_mouse_buttons;
+      usb_left_button   = (combined & 0x01);
+      usb_right_button  = (combined & 0x02);
+      usb_middle_button = (combined & 0x04);
+    }
+    syncInputConnections();
+    logToFile(connected ? "[Coprocessor] Mouse Baglandi" : "[Coprocessor] Mouse Ayrildi");
+    if (connected) {
+      uint32_t pink = statusLED.Color(255, 20, 147); // Pink/Pembe
+      blinkStatusLED(pink, 2, 150); // 2 kere Pembe Blink
+    }
+    return;
+  }
+
   if (line.startsWith("ST,CON,")) {
     bool connected = (line.endsWith("1"));
-    mouse_connected    = connected;
-    keyboard_connected = connected;
-    logToFile(connected ? "[USB] HID Cihaz Baglandi" : "[USB] HID Cihaz Ayrildi");
+    coproc_mouse_connected    = connected;
+    coproc_keyboard_connected = connected;
+    if (!connected) {
+      coproc_mouse_buttons = 0;
+      uint8_t combined = native_mouse_buttons | ble_mouse_buttons;
+      usb_left_button   = (combined & 0x01);
+      usb_right_button  = (combined & 0x02);
+      usb_middle_button = (combined & 0x04);
+    }
+    syncInputConnections();
+    logToFile(connected ? "[Coprocessor] HID Cihaz Baglandi" : "[Coprocessor] HID Cihaz Ayrildi");
     return;
   }
 
@@ -1093,8 +1670,10 @@ void processSerialInput(String line) {
       }
     }
 
-    else if (msg == "BOOT_OK") {
-      logToFile("[USB] Arduino Driver hazir (v4.7)");
+    else if (msg == "PONG") {
+      // Kalp atışı cevabı alındı
+    } else if (msg == "BOOT_OK") {
+      logToFile("[USB] Arduino Driver hazir (" USB_DRIVER_VERSION ")");
       mouse_connected    = false; // Henüz cihaz yok, ST,CON bekle
       keyboard_connected = false;
     } else if (msg == "USB_ERR") {
@@ -1113,7 +1692,23 @@ void processSerialInput(String line) {
 // handleRightClick — Sağ tık dispatcher
 void handleRightClick() {
   lastMouseActivity = millis();
-  
+  if (showDoom) return;
+
+  // Pencere içi sağ tık (ör. taşınabilir File Manager)
+  for (int i = windowCount - 1; i >= 0; i--) {
+    Window &w = windows[i];
+    if (w.minimized) continue;
+    if (mouseX >= w.x && mouseX <= w.x + w.w && mouseY >= w.y && mouseY <= w.y + w.h) {
+      focusWindow(i);
+      if (strcmp(w.appName, "File Manager") == 0) {
+        handleFileManagerRightClick(w, mouseX, mouseY);
+        desktopNeedsRedraw = true;
+        return;
+      }
+      return;
+    }
+  }
+
   if (showFileManager) {
     const int LIST_Y0 = 28, LINE_H = 10;
     if (mouseY >= LIST_Y0 && mouseY < SCREEN_HEIGHT - 22) {

@@ -43,8 +43,8 @@ static bool matrixInit = false;
 static void drawMatrixRain() {
   if (!matrixInit) {
     for (int i = 0; i < 50; i++) {
-      matrixCols[i] = random(0, 400);
-      matrixY[i]    = random(0, 300);
+      matrixCols[i] = random(0, max(20, SCREEN_WIDTH - 10));
+      matrixY[i]    = random(STATUS_BAR_HEIGHT, max(STATUS_BAR_HEIGHT + 20, SCREEN_HEIGHT - 10));
     }
     matrixInit = true;
   }
@@ -59,18 +59,18 @@ static void drawMatrixRain() {
     videodisplay.setCursor(matrixCols[i], matrixY[i]);
     videodisplay.print((char)('!' + random(94)));
     
-    if (matrixY[i] > 20) {
+    if (matrixY[i] > STATUS_BAR_HEIGHT) {
       videodisplay.setTextColor(videodisplay.RGB(0, 60, 0));
       videodisplay.setCursor(matrixCols[i], matrixY[i] - 10);
       videodisplay.print((char)('!' + random(94)));
     }
     
     matrixY[i] += 10;
-    if (matrixY[i] > 290) { 
+    if (matrixY[i] > SCREEN_HEIGHT - 10) { 
       // Başa dönerken o sütunu temizle
-      videodisplay.fillRect(matrixCols[i], 20, 10, 280, videodisplay.RGB(0, 0, 0));
-      matrixY[i] = 20; 
-      matrixCols[i] = random(0, 396); 
+      videodisplay.fillRect(matrixCols[i], STATUS_BAR_HEIGHT, 10, SCREEN_HEIGHT - STATUS_BAR_HEIGHT, videodisplay.RGB(0, 0, 0));
+      matrixY[i] = STATUS_BAR_HEIGHT; 
+      matrixCols[i] = random(0, max(20, SCREEN_WIDTH - 10)); 
     }
   }
 }
@@ -83,8 +83,8 @@ static bool starInit = false;
 static void drawStarfield() {
   if (!starInit) {
     for (int i = 0; i < 80; i++) {
-      starX[i]   = random(0, 400);
-      starY[i]   = random(20, 300);
+      starX[i]   = random(0, SCREEN_WIDTH);
+      starY[i]   = random(STATUS_BAR_HEIGHT, max(STATUS_BAR_HEIGHT + 20, SCREEN_HEIGHT));
       starSpd[i] = random(1, 4);
     }
     starInit = true;
@@ -96,8 +96,8 @@ static void drawStarfield() {
     
     starX[i] -= starSpd[i];
     if (starX[i] < 0) { 
-      starX[i] = 399; 
-      starY[i] = random(20, 290); 
+      starX[i] = SCREEN_WIDTH - 1; 
+      starY[i] = random(STATUS_BAR_HEIGHT, max(STATUS_BAR_HEIGHT + 20, SCREEN_HEIGHT - 10)); 
     }
     
     // Yeni yıldızı çiz
@@ -110,8 +110,8 @@ static void drawStarfield() {
 // Plasma
 static uint8_t plasmaT = 0;
 static void drawPlasma() {
-  for (int y = 20; y < 300; y += 4) {
-    for (int x = 0; x < 400; x += 4) {
+  for (int y = STATUS_BAR_HEIGHT; y < SCREEN_HEIGHT; y += 4) {
+    for (int x = 0; x < SCREEN_WIDTH; x += 4) {
       uint8_t v = (uint8_t)(
         128 + 64 * sin((x + plasmaT) * 0.06f) +
         64  * sin((y + plasmaT * 0.7f) * 0.06f));
@@ -132,18 +132,18 @@ static bool rainInit = false;
 static void drawRainDrops() {
   if (!rainInit) {
     for (int i = 0; i < 30; i++) {
-      rainX[i] = random(0, 400); rainY[i] = random(20, 300); rainLen[i] = random(5, 20);
+      rainX[i] = random(0, SCREEN_WIDTH); rainY[i] = random(STATUS_BAR_HEIGHT, max(STATUS_BAR_HEIGHT + 20, SCREEN_HEIGHT)); rainLen[i] = random(5, 20);
     }
     rainInit = true;
   }
   // Fade background with semi-transparent fill
-  videodisplay.fillRect(0, 20, 400, 280, themeColorBG);
+  videodisplay.fillRect(0, STATUS_BAR_HEIGHT, SCREEN_WIDTH, SCREEN_HEIGHT - STATUS_BAR_HEIGHT, themeColorBG);
   for (int i = 0; i < 30; i++) {
     uint16_t c = themeColorAccent;
     // Draw a raindrop streak
     for (int j = 0; j < rainLen[i]; j++) {
       int py = rainY[i] - j;
-      if (py >= 20 && py < 300) {
+      if (py >= STATUS_BAR_HEIGHT && py < SCREEN_HEIGHT) {
         uint8_t alpha = 255 - (j * 255 / rainLen[i]);
         uint8_t r = (alpha * ((c >> 11) & 0x1F) * 8) / 255;
         uint8_t g = (alpha * ((c >> 5) & 0x3F) * 4) / 255;
@@ -152,8 +152,8 @@ static void drawRainDrops() {
       }
     }
     rainY[i] += 4;
-    if (rainY[i] > 300) {
-      rainY[i] = 20; rainX[i] = random(0, 400);
+    if (rainY[i] > SCREEN_HEIGHT) {
+      rainY[i] = STATUS_BAR_HEIGHT; rainX[i] = random(0, max(20, SCREEN_WIDTH - 10));
       rainLen[i] = random(5, 25);
     }
   }
@@ -209,13 +209,13 @@ bool loadWallpaperBMP(const char* path) {
 }
 
 static void drawWallpaperBuffer() {
-  if (!wallpaperBuffer || !wallpaperBufferLoaded) return;
-  uint8_t* fb = (uint8_t*)videodisplay.base.backBuffer;
-  if (fb) {
-    // 20. pixelden sonrası masaüstü (status bar hariç)
-    // 400x280'lik kısmı kopyala
-    for (int y = 20; y < 300; y++) {
-      memcpy(fb + y * 400, wallpaperBuffer + y * 400, 400);
+  if (!wallpaperBuffer || !wallpaperBufferLoaded || !videodisplay.base.dmaBuffer) return;
+  int b = videodisplay.base.backBuffer;
+  for (int y = STATUS_BAR_HEIGHT; y < SCREEN_HEIGHT && y < 300; y++) {
+    uint8_t *dest = videodisplay.base.dmaBuffer->getLineAddr8(y, b);
+    if (dest) {
+      int copyW = min(SCREEN_WIDTH, 400);
+      simd_memcpy_128(dest, wallpaperBuffer + y * 400, copyW);
     }
   }
 }
@@ -225,6 +225,9 @@ static int lastWallpaperMode = -1;
 
 void resetWallpaperClear() {
   wallpaperClearPending = true;
+  matrixInit = false;
+  starInit = false;
+  rainInit = false;
 }
 
 void renderWallpaper() {

@@ -1,0 +1,78 @@
+# ============================================================
+# EyuScript MPU-6050 Donanim & Fizik Demosu
+# ============================================================
+IMPORT mpu6050.eyu
+
+CLEAR 0x0000
+SETCOLOR 0 255 200
+SETCURSOR 20 20
+PRINTLN "MPU-6050 Baslatiliyor..."
+
+CALL mpu_init RET is_ok
+
+IF is_ok == 0
+  SETCOLOR 255 50 50
+  SETCURSOR 20 50
+  PRINTLN "HATA: MPU-6050 baglantisi kurulamadi!"
+  PRINTLN "SDA, SCL ve 0x68 I2C adresini kontrol edin."
+  WAIT 3000
+  EXIT
+ENDIF
+
+SETCOLOR 0 255 100
+SETCURSOR 20 50
+PRINTLN "MPU-6050 Basariyla Baglandi! (WHO_AM_I: 0x68)"
+WAIT 1200
+
+CLEAR 0x0008
+
+# Top Fizik Pozisyonu
+bx = 320
+by = 240
+vx = 0
+vy = 0
+
+WHILE 1
+  # İvme verilerini işaretli (signed 16-bit) oku
+  CALL mpu_read_ax RET ax
+  CALL mpu_read_ay RET ay
+  CALL mpu_read_temp RET temp
+
+  # İvmeden hız hesapla (Ölçekleme: ~16384 = 1G)
+  vx = ax / 800
+  vy = ay / 800
+
+  # Eski topu temizle (Siyah)
+  SETCOLOR 0 8 16
+  RECT bx by 16 16
+
+  # Konum güncelle
+  bx = bx + vx
+  by = by + vy
+
+  # Ekran sınırları koruması (640x480 VGA)
+  IF bx < 10
+    bx = 10
+  ENDIF
+  IF bx > 614
+    bx = 614
+  ENDIF
+  IF by < 40
+    by = 40
+  ENDIF
+  IF by > 454
+    by = 454
+  ENDIF
+
+  # Yeni topu çiz (Parlak Camgöbeği)
+  SETCOLOR 0 255 220
+  RECT bx by 16 16
+
+  # Telemetri Paneli
+  SETCURSOR 20 15
+  SETCOLOR 255 255 0
+  PRINTLN "AX: {ax}  |  AY: {ay}  |  Sicaklik: {temp} C  |  Top: {bx},{by}"
+
+  SHOW
+  WAIT 16
+WEND

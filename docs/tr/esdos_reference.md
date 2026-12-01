@@ -37,6 +37,9 @@
 | `httpget` | Ağ | URL'ye HTTP GET isteği gönderir | `httpget http://api.com` |
 | `temp` | Donanım | ESP32-S3 çip sıcaklığını (°C) okur | `temp` |
 | `sysinfo` / `info` | Sistem | CPU, RAM, PSRAM ve Uptime gösterir | `sysinfo` |
+| `sdinfo` / `storage` | Sistem | SD Kart modunu (SPI, SDMMC 1/4-Bit) ve B/KB/MB/GB boyutunu gösterir | `sdinfo` |
+| `vgamode` | Ekran | VGA renk modunu (3-Bit / 8-Bit) değiştirir veya gösterir | `vgamode 8` |
+| `setpin` | Donanım | Dinamik SD veya VGA GPIO pin eşlemelerini ayarlar | `setpin sd cs 10` |
 | `ver` | Sistem | Çekirdek sürüm bilgisi | `ver` |
 | `reset` / `reboot` | Sistem | ESP32-S3'ü yeniden başlatır | `reset` |
 | `clear` / `cls` | Konsol | Konsol ekranını temizler | `clear` |

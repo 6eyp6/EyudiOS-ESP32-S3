@@ -254,17 +254,16 @@ void S_StartSoundAtVolume(void *origin_p, int sfx_id, int volume)
   // Check to see if it is audible, modify the params
   // killough 3/7/98, 4/25/98: code rearranged slightly
 
-  if (!origin || origin == players[displayplayer].mo) {
+  mobj_t *listener = players[displayplayer].mo;
+
+  if (!origin || !listener || origin == listener) {
     sep = NORM_SEP;
     volume *= 8;
-  } else
-    if (!S_AdjustSoundParams(players[displayplayer].mo, origin, &volume,
-                             &sep, &pitch))
-      return;
-    else
-      if ( origin->x == players[displayplayer].mo->x &&
-           origin->y == players[displayplayer].mo->y)
-        sep = NORM_SEP;
+  } else if (!S_AdjustSoundParams(listener, origin, &volume, &sep, &pitch)) {
+    return;
+  } else if (origin->x == listener->x && origin->y == listener->y) {
+    sep = NORM_SEP;
+  }
 
   // hacks to vary the sfx pitches
   if (sfx_id >= sfx_sawup && sfx_id <= sfx_sawhit)

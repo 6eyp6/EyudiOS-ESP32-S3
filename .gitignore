@@ -5,19 +5,14 @@
 .vscode/launch.json
 .vscode/ipch
 
+# Python Cache
+__pycache__/
+*.pyc
+
 # Temporary & Build Outputs
 build_output.txt
-src/Untitled-1.txt
 *.log
 *.tmp
 
-# Proprietary Eyudio Application Modules (Private / Local Folder Only)
-Eyudio-Private/
-include/EyudioApps.h
-src/EyudioApps.cpp
-include/EyudioCrypto.h
-src/EyudioCrypto.cpp
-include/EyudioFirebase.h
-src/EyudioFirebase.cpp
-include/EyudioWiFiSync.h
-src/EyudioWiFiSync.cpp
+# Optional Local Extensions
+extensions/

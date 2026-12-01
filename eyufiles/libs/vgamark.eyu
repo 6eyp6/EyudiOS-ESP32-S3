@@ -1,0 +1,344 @@
+# ============================================================
+# EyudiOS - VGAMark 1.0 GPU, SIMD & Compositor Benchmark
+# Dosya: /apps/vgamark.eyu (ve /libs/vgamark.eyu)
+# ============================================================
+
+IF is_benchmark == 1
+  GOTO :vgamark_import_done
+ENDIF
+
+GOTO :vgamark_standalone_entry
+
+# ------------------------------------------------------------------------------
+# 1. SIMD FILLRATE TESTI (128-Bit Vektor Bellek Bant Genisligi)
+# ------------------------------------------------------------------------------
+FUNC run_vga_fillrate
+  CLS
+  SETCOLOR 0 255 255
+  SETCURSOR 2 2
+  PRINTLN "[VGA] 128-Bit SIMD Framebuffer Fillrate (100 Tam Ekran)..."
+  PROGRESSBAR 20 270 360 30
+  SHOW
+
+  t0_fill = millis
+  FOR f_i = 1 TO 100
+    col = 0x0820 + (f_i * 4)
+    FASTFILL 0 0 400 300 col
+  NEXT f_i
+  SHOW
+
+  dt_fill = millis - t0_fill
+  IF dt_fill <= 0
+    dt_fill = 1
+  ENDIF
+
+  # 100 kare * 120.000 piksel = 12.000.000 piksel
+  # MPix/s = (12.000.000 / dt_fill) / 1000 = 12000 / dt_fill
+  vga_fill_mpix = 12000 / dt_fill
+  TOINT vga_fill_mpix
+  RETURN vga_fill_mpix
+ENDFUNC
+
+# ------------------------------------------------------------------------------
+# 2. VGA RAW TESTI: SAF DONANIM CIZIM MOTORU (Minimum Ekran Guncellemesi)
+# ------------------------------------------------------------------------------
+FUNC run_vga_raw
+  CLS
+  SETCOLOR 0 255 255
+  SETCURSOR 2 2
+  PRINTLN "[VGA] Saf Donanim Cizim Motoru (50 Hizli Kare)..."
+  PROGRESSBAR 20 270 360 93
+  SHOW
+
+  t0_raw = millis
+  FOR g = 1 TO 50
+    FASTFILL 10 10 380 240 0x0842
+    DRAWRECT 10 10 380 240 0x07E0
+    SQUARE 30 30 50
+    FOR obj = 1 TO 25
+      ox = (obj * 14 + g * 8) % 360 + 15
+      oy = (obj * 9 + g * 5) % 220 + 20
+      CIRCLE ox oy 8 0x07FF
+      FILLCIRCLE ox oy 4 0xF81F
+      LINE ox oy 200 130 0x03E0
+    NEXT obj
+  NEXT g
+  SHOW
+
+  dt_raw = millis - t0_raw
+  IF dt_raw <= 0
+    dt_raw = 1
+  ENDIF
+  vga_raw_fps = (50 * 1000) / dt_raw
+  TOINT vga_raw_fps
+  real_vga_raw_fps = vga_raw_fps
+  RETURN vga_raw_fps
+ENDFUNC
+
+# ------------------------------------------------------------------------------
+# 3. VGA FULL TESTI: AGIR FRAMEBUFFER + 50% ALPHA GOLGE + COMPOSITOR
+# ------------------------------------------------------------------------------
+FUNC run_vga_full
+  CLS
+  SETCOLOR 0 255 220
+  SETCURSOR 2 2
+  PRINTLN "[VGA] Canli Render + 50% Alpha Golge + Double Buffer SHOW..."
+  PROGRESSBAR 20 270 360 98
+  SHOW
+
+  t0_full = millis
+  FOR g = 1 TO 20
+    FASTFILL 0 0 400 300 0x0842
+    DRAWRECT 4 4 392 292 0x07E0
+    SQUARE 20 20 40
+    FOR obj = 1 TO 50
+      ox = (obj * 7 + g * 8) % 380
+      oy = (obj * 5 + g * 6) % 270
+      CIRCLE ox oy 6 0x07FF
+      FILLCIRCLE ox oy 3 0xF81F
+      LINE ox oy 200 150 0x03E0
+    NEXT obj
+    SHADOW 80 60 240 160
+    SETCURSOR 2 2
+    SETCOLOR 0 255 220
+    PRINT "VGA CANLI RENDER: KARE "
+    PRINT g
+    PRINTLN " / 20"
+    PROGRESSBAR 50 250 300 g
+    SHOW
+  NEXT g
+
+  dt_full = millis - t0_full
+  IF dt_full <= 0
+    dt_full = 1
+  ENDIF
+  vga_full_fps = (20 * 1000) / dt_full
+  TOINT vga_full_fps
+  real_vga_full_fps = vga_full_fps
+  RETURN vga_full_fps
+ENDFUNC
+
+# ------------------------------------------------------------------------------
+# 4. TAM VGAMARK TEST SUITE
+# ------------------------------------------------------------------------------
+FUNC run_vgamark_suite
+  CALL run_vga_fillrate RET vga_fill_mpix
+  CALL run_vga_raw RET vga_raw_fps
+  CALL run_vga_full RET vga_full_fps
+
+  score_fill = vga_fill_mpix * 15
+  score_raw  = vga_raw_fps * 30
+  score_full = vga_full_fps * 60
+
+  vgamark_score = score_fill + score_raw + score_full
+  TOINT vgamark_score
+  RETURN vgamark_score
+ENDFUNC
+
+# ==============================================================================
+# STANDALONE VGAMARK UYGULAMASI (run /apps/vgamark.eyu)
+# ==============================================================================
+:vgamark_standalone_entry
+
+CLS
+SETCOLOR 0 255 220
+SETCURSOR 3 2
+PRINTLN "=== EYUDIOS VGAMARK 1.0 - VGA DONANIM GPU BENCHMARK ==="
+
+SETCOLOR 170 190 220
+SETCURSOR 3 4
+PRINTLN "Platform : ESP32-S3 @ 240MHz Dual-Core | 8MB PSRAM"
+SETCURSOR 3 5
+PRINTLN "Goruntu  : VGA 400x300 8-Bit DMA Cift Tampon (240 KB Framebuffer)"
+SETCURSOR 3 6
+PRINTLN "Testler  : 128-Bit SIMD Fillrate, Geometric Primitives, Alpha Shadow"
+
+SETCOLOR 255 220 0
+SETCURSOR 3 8
+PRINTLN "Test baslatiliyor, lutfen bekleyin..."
+
+PROGRESSBAR 30 180 340 0
+SHOW
+WAIT 600
+
+CALL run_vgamark_suite RET vgamark_score
+
+# Bitis ses efekti
+TONE 659 60
+WAIT 80
+TONE 880 100
+
+vga_grade = "TURBO GFX"
+IF vgamark_score > 3000
+  vga_grade = "ULTRA GFX"
+ENDIF
+IF vgamark_score > 4500
+  vga_grade = "LEGENDARY GFX"
+ENDIF
+
+# Cift Tampon Senkronizasyonu ile Sonuc Ekrani Cizimi
+btnY = 240
+btnH = 34
+btnW = 90
+btn1X = 70
+btn2X = 240
+
+FOR buf_i = 1 TO 2
+  CLS
+  FASTFILL 4 4 392 292 0x0823
+  DRAWRECT 4 4 392 292 0x07FF
+  DRAWRECT 6 6 388 288 0x0310
+
+  FASTFILL 8 8 384 32 0x1084
+  DRAWRECT 8 8 384 32 0x07E0
+  SETCURSOR 2 1
+  SETCOLOR 0 255 220
+  PRINTLN "=== VGAMARK 1.0 - DONANIM GPU RAPORU ==="
+  SETCURSOR 2 2
+  SETCOLOR 170 200 230
+  PRINT "ESP32-S3 VGA 400x300 | Puan: "
+  PRINT vgamark_score
+  PRINT " ["
+  PRINT vga_grade
+  PRINTLN "]"
+
+  # Metrikler
+  SETCOLOR 255 255 255
+  SETCURSOR 3 5
+  PRINT "01. SIMD Fillrate (128-bit) : "
+  SETCOLOR 0 255 120
+  PRINT vga_fill_mpix
+  PRINTLN " MPix/s"
+
+  SETCOLOR 255 255 255
+  SETCURSOR 3 7
+  PRINT "02. VGA RAW Rasterizer     : "
+  SETCOLOR 0 255 255
+  PRINT vga_raw_fps
+  PRINTLN " FPS"
+
+  SETCOLOR 255 255 255
+  SETCURSOR 3 9
+  PRINT "03. VGA FULL Compositor    : "
+  SETCOLOR 255 200 0
+  PRINT vga_full_fps
+  PRINTLN " FPS"
+
+  # Ozet Vurgusu Karti (Glass Alpha Shadow)
+  FASTFILL 14 135 372 44 0x1108
+  DRAWRECT 14 135 372 44 0x07E0
+  SHADOW 16 137 368 40
+
+  SETCURSOR 3 12
+  SETCOLOR 255 220 0
+  PRINT "GRAFIK PERFORMANSI : "
+  SETCOLOR 0 255 230
+  PRINT vga_grade
+  PRINT " | PUAN: "
+  SETCOLOR 255 255 255
+  PRINTLN vgamark_score
+
+  SETCURSOR 3 13
+  SETCOLOR 180 190 220
+  PRINTLN "50% Saydamlik (Glass Compositor) & DMA Donanim Sayfa Takasi: AKTIF"
+
+  # Buton Seridi
+  FASTFILL 10 230 380 50 0x0823
+  FASTFILL btn1X btnY btnW btnH 0x083C
+  DRAWRECT btn1X btnY btnW btnH 0x07E0
+  SETCOLOR 0 255 180
+  SETCURSOR 11 21
+  PRINT "TEKRAR"
+
+  FASTFILL btn2X btnY btnW btnH 0x083C
+  DRAWRECT btn2X btnY btnW btnH 0xF9C6
+  SETCOLOR 255 100 100
+  SETCURSOR 32 21
+  PRINT "CIKIS"
+
+  SHOW
+NEXT buf_i
+
+WAIT 400
+prevMLeft = 1
+lastHover = -1
+
+WHILE 1
+  GETMOUSE mx my mLeft mRight mWheel
+
+  currentHover = 0
+  IF mx >= btn1X
+    IF mx <= btn1X + btnW
+      IF my >= btnY
+        IF my <= btnY + btnH
+          currentHover = 1
+        ENDIF
+      ENDIF
+    ENDIF
+  ENDIF
+
+  IF mx >= btn2X
+    IF mx <= btn2X + btnW
+      IF my >= btnY
+        IF my <= btnY + btnH
+          currentHover = 2
+        ENDIF
+      ENDIF
+    ENDIF
+  ENDIF
+
+  IF currentHover != lastHover
+    lastHover = currentHover
+    FASTFILL 10 230 380 50 0x0823
+
+    bCol1 = 0x083C
+    IF currentHover == 1
+      bCol1 = 0x04F0
+    ENDIF
+    FASTFILL btn1X btnY btnW btnH bCol1
+    DRAWRECT btn1X btnY btnW btnH 0x07E0
+    SETCOLOR 0 255 180
+    SETCURSOR 11 21
+    PRINT "TEKRAR"
+
+    bCol2 = 0x083C
+    IF currentHover == 2
+      bCol2 = 0x5800
+    ENDIF
+    FASTFILL btn2X btnY btnW btnH bCol2
+    DRAWRECT btn2X btnY btnW btnH 0xF9C6
+    SETCOLOR 255 100 100
+    SETCURSOR 32 21
+    PRINT "CIKIS"
+
+    SHOW
+  ENDIF
+
+  isClick = 0
+  IF mLeft == 1
+    IF prevMLeft == 0
+      isClick = 1
+    ENDIF
+  ENDIF
+  prevMLeft = mLeft
+
+  IF isClick == 1
+    IF currentHover == 1
+      TONE 1000 60
+      WAIT 200
+      GOTO :vgamark_standalone_entry
+    ENDIF
+    IF currentHover == 2
+      TONE 800 60
+      WAIT 200
+      EXIT
+    ENDIF
+  ENDIF
+
+  WAIT 40
+WEND
+
+EXIT
+
+:vgamark_import_done
+# VGAMark kutuphane import tamamlandi

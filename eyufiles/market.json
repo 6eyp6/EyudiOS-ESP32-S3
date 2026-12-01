@@ -1,0 +1,72 @@
+[
+  {
+    "name": "EyuMark 3.0 Turbo",
+    "filename": "benchmark.eyu",
+    "desc": "Tum Donanim & Sistem Performans Benchmarki",
+    "url": "https://raw.githubusercontent.com/6eyp6/EyuMarket/main/apps/benchmark.eyu",
+    "type": "app"
+  },
+  {
+    "name": "VGAMark 1.0 GPU",
+    "filename": "vgamark.eyu",
+    "desc": "128-Bit SIMD Fillrate & Compositor GPU Testi",
+    "url": "https://raw.githubusercontent.com/6eyp6/EyuMarket/main/apps/vgamark.eyu",
+    "type": "app"
+  },
+  {
+    "name": "Siber Saat",
+    "filename": "clock.eyu",
+    "desc": "Dinamik Yorungeli Analog & Dijital Saat",
+    "url": "https://raw.githubusercontent.com/6eyp6/EyuMarket/main/apps/clock.eyu",
+    "type": "app"
+  },
+  {
+    "name": "EyuTime Kronometre",
+    "filename": "time.eyu",
+    "desc": "Gercek Zamanli Siber Saat ve Kronometre",
+    "url": "https://raw.githubusercontent.com/6eyp6/EyuMarket/main/apps/time.eyu",
+    "type": "app"
+  },
+  {
+    "name": "Siber Ekran Koruyucu",
+    "filename": "screensaver.eyu",
+    "desc": "NTP Zamanli Geometrik Starfield Ekran Koruyucu",
+    "url": "https://raw.githubusercontent.com/6eyp6/EyuMarket/main/apps/screensaver.eyu",
+    "type": "app"
+  },
+  {
+    "name": "OLED Hello World",
+    "filename": "oled_hello.eyu",
+    "desc": "SSD1306 OLED Test ve Cizim Uygulamasi",
+    "url": "https://raw.githubusercontent.com/6eyp6/EyuMarket/main/apps/oled_hello.eyu",
+    "type": "app"
+  },
+  {
+    "name": "MPU-6050 Canli Demo",
+    "filename": "mpu_demo.eyu",
+    "desc": "6-Eksen Jiroskop & Ivmeolcer Telemetri Ekrani",
+    "url": "https://raw.githubusercontent.com/6eyp6/EyuMarket/main/apps/mpu_demo.eyu",
+    "type": "app"
+  },
+  {
+    "name": "OLED SSD1306 Surucusu",
+    "filename": "ssd1306.eyu",
+    "desc": "I2C 0.96 inc OLED Ekran Surucusu ve Font Kutuphanesi",
+    "url": "https://raw.githubusercontent.com/6eyp6/EyuMarket/main/libs/ssd1306.eyu",
+    "type": "lib"
+  },
+  {
+    "name": "MPU-6050 Ivmeolcer",
+    "filename": "mpu6050.eyu",
+    "desc": "I2C 6-Eksen Jiroskop ve Ivmeolcer Sensor Kutuphanesi",
+    "url": "https://raw.githubusercontent.com/6eyp6/EyuMarket/main/libs/mpu6050.eyu",
+    "type": "lib"
+  },
+  {
+    "name": "VGAMark Kutuphanesi",
+    "filename": "vgamark.eyu",
+    "desc": "VGA Donanim ve SIMD Cizim Performans Kutuphanesi",
+    "url": "https://raw.githubusercontent.com/6eyp6/EyuMarket/main/libs/vgamark.eyu",
+    "type": "lib"
+  }
+]

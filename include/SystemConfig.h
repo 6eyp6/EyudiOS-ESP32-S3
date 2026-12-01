@@ -21,6 +21,9 @@ static fs::SDFS& RealSD = SD;
 #include <SPI.h>
 #include <WiFi.h>
 #include <HTTPClient.h>
+#ifndef ARDUINOJSON_ENABLE_COMMENTS
+#define ARDUINOJSON_ENABLE_COMMENTS 1
+#endif
 #include <ArduinoJson.h>
 #include <EEPROM.h>
 #include <math.h>
@@ -41,6 +44,8 @@ const int vsyncPin = 15;
 #define SD_SCK  12
 #define SD_MISO 13
 #define SD_MOSI 11
+#define SD_D1   4
+#define SD_D2   5
 
 // CH375 USB Host Grubu
 #define CH375_RX 3

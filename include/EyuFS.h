@@ -3,8 +3,20 @@
 
 #include <Arduino.h>
 #include <FS.h>
+#include <SPI.h>
 #include <SD.h>
+#include <SD_MMC.h>
 #include "CH375Driver.h"
+
+struct SDInfoStruct {
+    String mode;         // "SPI", "SDMMC 1-Bit", "SDMMC 4-Bit", "USB Host"
+    String cardType;     // "SDSC", "SDHC/SDXC", "MMC", "USB", "Bilinmiyor"
+    uint64_t totalBytes;
+    uint64_t usedBytes;
+    uint64_t freeBytes;
+    uint32_t frequencyHz;
+    uint32_t sectorSize;
+};
 
 class EyuFile : public Stream {
 private:
@@ -41,7 +53,11 @@ public:
 
 class EyuFSClass {
 public:
-    bool begin(int csPin, SPIClass &spi, uint32_t frequency = 4000000);
+    bool isSDMMC;
+    uint32_t activeFreq;
+    
+    bool begin(int csPin, SPIClass &spi, uint32_t frequency = 40000000);
+    bool beginSDMMC(bool mode1bit, int clkPin, int cmdPin, int d0Pin, int d1Pin, int d2Pin, int d3Pin, uint32_t frequency = 20000000);
     EyuFile open(const String& path, const char* mode = "r");
     EyuFile open(const char* path, const char* mode = "r");
     bool exists(const String& path);
@@ -51,6 +67,7 @@ public:
     bool rmdir(const String& path);
     uint64_t totalBytes();
     uint64_t usedBytes();
+    SDInfoStruct getSDInfo();
 };
 
 extern EyuFSClass EyuFS;

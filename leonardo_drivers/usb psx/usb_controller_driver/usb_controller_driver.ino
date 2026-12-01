@@ -1,4 +1,14 @@
 // ==============================================================================
+// USB & PS2 GAMEPAD SÜRÜCÜSÜ (Arduino Leonardo / ATmega32u4)
+// ==============================================================================
+// 🔌 DONANIM BAĞLANTILARI (Hardware UART - Serial1):
+//   Leonardo Pin 0 (RX1 / Alıcı) <--- ESP32-S3 GPIO 46 (TX)
+//   Leonardo Pin 1 (TX1 / Verici) ---> ESP32-S3 GPIO 3  (RX)
+//   Leonardo GND                 <---> ESP32-S3 GND (Ortak Toprak)
+//
+// 🎮 PS2 OYUN KOLU DONANIM PİNLERİ (SUPPORT_PS2 aktifse):
+//   CLK: Pin 13 | CMD: Pin 11 | ATT/SEL: Pin 10 | DAT: Pin 12
+// ==============================================================================
 // COMMENT / UNCOMMENT TO FIT INTO LEONARDO'S LIMITED FLASH MEMORY (28KB Max)
 // ==============================================================================
 #define SUPPORT_PS4   // PS4 Wired Controllers
@@ -89,8 +99,8 @@ unsigned long lastAnalogTime[2] = {0};
 const int DEADZONE = 18; // Keep at 18 since software overrides hardware glitches
 
 void setup() {
-  Serial.begin(115200);
-  Serial1.begin(115200);
+  Serial.begin(115200);   // USB Serial (PC Debug)
+  Serial1.begin(115200);  // Hardware UART (Pin 0 RX1, Pin 1 TX1 -> ESP32-S3)
 
   pinMode(LED_BUILTIN, OUTPUT);
   digitalWrite(LED_BUILTIN, LOW);

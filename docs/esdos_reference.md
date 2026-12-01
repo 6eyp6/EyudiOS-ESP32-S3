@@ -37,6 +37,9 @@
 | `httpget` | Network | Sends HTTP GET request | `httpget http://api.com` |
 | `temp` | Hardware | Reads ESP32-S3 chip temperature (°C) | `temp` |
 | `sysinfo` / `info` | System | Displays CPU, RAM, PSRAM & Uptime | `sysinfo` |
+| `sdinfo` / `storage` | System | Shows SD mode (SPI, SDMMC 1/4-Bit) and dynamic B/KB/MB/GB sizes | `sdinfo` |
+| `vgamode` | Display | Switches or queries VGA color mode (3-Bit / 8-Bit) | `vgamode 8` |
+| `setpin` | Hardware | Sets dynamic SD or VGA GPIO pin mappings | `setpin sd cs 10` |
 | `ver` | System | Displays kernel version | `ver` |
 | `reset` / `reboot` | System | Restarts ESP32-S3 MCU | `reset` |
 | `clear` / `cls` | Console | Clears console screen | `clear` |

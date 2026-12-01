@@ -3,36 +3,42 @@
 #include "WadManager.h"
 #include "DoomEngine.h"
 #include "driver/temp_sensor.h"
+#include "EyuMirrorService.h"
+#include "RetroEngine.h"
+#include "SysProfiler.h"
 
 // ── Doom Engine App ───────────────────────────────────────
 void openDoom(String wadPath) {
-  Serial.println("[DOOM-DEBUG] openDoom started");
+  logToFile("[DOOM-DEBUG] openDoom started");
   if (wadPath == "") wadPath = selectedWadPath;
   if (wadPath == "") wadPath = "/sd/doom1.wad"; // Default
 
-  Serial.println("[DOOM-DEBUG] Closing WAD...");
+  logToFile("[DOOM-DEBUG] Closing WAD...");
   // Release WadManager file handles so Doom can safely open the file
   wadMgr.closeWad();
 
-  Serial.println("[DOOM-DEBUG] Initializing eyeDoom...");
+  logToFile("[DOOM-DEBUG] Initializing eyeDoom...");
   if (!eyeDoom.init(wadPath)) {
-      Serial.println("[DOOM-DEBUG] eyeDoom init failed!");
+      logToFile("[DOOM-DEBUG] eyeDoom init failed!");
       addSystemLog("[DOOM] Failed to initialize PrBoom");
       desktopMessage = "HATA: Doom baslatilamadi!";
       desktopNeedsRedraw = true;
       return;
   }
-  Serial.println("[DOOM-DEBUG] eyeDoom init succeeded. Setting flags...");
+  logToFile("[DOOM-DEBUG] eyeDoom init succeeded. Setting flags...");
   showDoom = true;
   doomWadLoaded = true;
   currentApp = "Doom";
   desktopNeedsRedraw = true;
-  Serial.println("[DOOM-DEBUG] openDoom finished");
+  logToFile("[DOOM-DEBUG] openDoom finished");
 }
 
 void closeDoom() {
   showDoom = false;
   doomWadLoaded = false;
+  doom_mouse_dx = 0;
+  doom_mouse_dy = 0;
+  doom_mouse_buttons = 0;
   currentApp = "";
   eyeDoom.stop();
   desktopNeedsRedraw = true;
@@ -111,62 +117,32 @@ void handleDoomInput(ParsedKey key) {
 }
 
 float getChipTemperature() {
+    static float cachedTemp = 42.0f;
+    static unsigned long lastTempRead = 0;
+    if (lastTempRead != 0 && (millis() - lastTempRead < 2000)) {
+        return cachedTemp;
+    }
+    lastTempRead = millis();
+
     temp_sensor_config_t temp_sensor = TSENS_CONFIG_DEFAULT();
     temp_sensor.dac_offset = TSENS_DAC_L2;
     temp_sensor_set_config(temp_sensor);
     temp_sensor_start();
     
-    uint32_t tsens_out;
+    uint32_t tsens_out = 0;
     temp_sensor_read_raw(&tsens_out);
     temp_sensor_stop();
     
     // Basit bir donusturme (yaklasik)
-    return (float)tsens_out * 0.1f + 10.0f; 
+    cachedTemp = (float)tsens_out * 0.1f + 10.0f;
+    return cachedTemp;
 }
 
 // ============================================================
 // === FILE MANAGER ==========================================
 // ============================================================
 
-void openFileManager() {
-  if (!sdCardPresent && !usbPresent) { desktopMessage = "Hafiza bulunamadi!"; return; }
-  showFileManager      = true;
-  fileManagerNeedsRedraw = true;
-  staticBackgroundDrawn  = false;
-  selectedFile           = 0;
-  fileManagerFirstVisible = 0;
-  currentFilePath        = "/";
-  renamingActive         = false;
-  renamingInput          = "";
-  showFileMenu           = false;
-  showFileHelp           = false;
-  fileMenuAction         = "";
-  fileSourcePath         = "";
-  scanFiles();
-}
-
-void scanFiles() {
-  fileCount = 0;
-  if (!sdCardPresent && !usbPresent) return;
-  File root = SD.open(currentFilePath);
-  if (!root) return;
-  while (fileCount < 20) {
-    File entry = root.openNextFile();
-    if (!entry) break;
-    String name = String(entry.name());
-    int lastSlash = name.lastIndexOf('/');
-    if (lastSlash >= 0) name = name.substring(lastSlash + 1);
-    fileList[fileCount++] = entry.isDirectory() ? "[" + name + "]" : name;
-    entry.close();
-  }
-  root.close();
-}
-
-// Dosyayı Eyuditor'da aç
-void editFile(String fileName) {
-  openEyuditor(currentFilePath + fileName);
-  showFileManager = false;
-}
+// File Manager motoru src/FileManager.cpp dosyasina tasindi.
 
 // Eyuditor içeriğini kaydet (filePath ile)
 void saveFile(String filePath) {
@@ -181,254 +157,26 @@ void saveFile(String filePath) {
   }
 }
 
-// Dosya bilgisini statusbar'a yaz
-void showFileMetadata(String fileName) {
-  String fullPath = currentFilePath + fileName;
-  if (!sdCardPresent && !usbPresent) return;
-  File file = SD.open(fullPath);
-  if (!file) { desktopMessage = "Dosya bulunamadi!"; return; }
-  size_t sz = file.size();
-  bool isDir = file.isDirectory();
-  file.close();
-  char buf[80];
-  if (isDir) snprintf(buf, sizeof(buf), "[DIZ] %s", fileName.c_str());
-  else       snprintf(buf, sizeof(buf), "%s | %u B", fileName.c_str(), (unsigned)sz);
-  desktopMessage = String(buf);
-  fileMetadataVisible    = true;
-  fileManagerNeedsRedraw = true;
-}
-
-void deleteFile(String fileName) {
-  String path = currentFilePath + fileName;
-  if (sdCardPresent || usbPresent) {
-    bool ok = SD.remove(path);
-    desktopMessage = ok ? "Silindi: " + fileName : "Silme hatasi!";
-    if (ok) {
-      scanFiles();
-      if (selectedFile >= fileCount && selectedFile > 0) selectedFile--;
-    }
-    fileManagerNeedsRedraw = true;
-  }
-}
-
-void renameFile(String oldN, String newN) {
-  if (!sdCardPresent && !usbPresent) return;
-  String src = currentFilePath + oldN;
-  String dst = currentFilePath + newN;
-  bool ok = SD.rename(src, dst);
-  desktopMessage = ok ? "Yeniden adlandirildi." : "Rename hatasi!";
-  scanFiles();
-  fileManagerNeedsRedraw = true;
-}
-
-void copyFile(String src, String dst) {
-  if (!sdCardPresent && !usbPresent) return;
-  File s = SD.open(src);
-  File d = SD.open(dst, FILE_WRITE);
-  if (s && d) {
-    while (s.available()) d.write(s.read());
-    desktopMessage = "Kopyalandi.";
-  } else {
-    desktopMessage = "Kopyalama hatasi!";
-  }
-  if (s) s.close();
-  if (d) d.close();
-  scanFiles();
-  fileManagerNeedsRedraw = true;
-}
-
-void moveFile(String src, String dst) {
-  if (!sdCardPresent && !usbPresent) return;
-  // Kopyala + sil = taşı
-  copyFile(src, dst);
-  SD.remove(src);
-  desktopMessage = "Tasindi.";
-  scanFiles();
-  fileManagerNeedsRedraw = true;
-}
-
-// ── FM Tuş İşleyicisi ────────────────────────────────────────
-// FM'nin modları:
-//   renamingActive    → yeni dosya adı / rename giriş modu
-//   fileMenuAction == "copy_dest" → kopya hedef yolu giriş modu
-//   fileMenuAction == "move_dest" → taşıma hedef yolu giriş modu
-// ─────────────────────────────────────────────────────────────
-
-void handleFileManagerInputKey(ParsedKey key) {
-
-  // ── Giriş modu: yeni dosya / rename / kopyala-hedef / taşı-hedef ──
-  if (renamingActive) {
-    if (key.isEnter && renamingInput.length() > 0) {
-      if (fileMenuAction == "rename") {
-        // Yeniden adlandır
-        String oldName = fileSourcePath;  // fileSourcePath'e eski adı koyduk
-        renameFile(oldName, renamingInput);
-      } else {
-        // Yeni dosya oluştur
-        String fullPath = currentFilePath + renamingInput;
-        if (fullPath.indexOf('.') == -1) {
-          fullPath    += ".txt";
-          renamingInput += ".txt";
-        }
-        File f = SD.open(fullPath, FILE_WRITE); if (f) f.close();
-        desktopMessage = "Olusturuldu: " + renamingInput;
-        scanFiles();
-        // Seç ve Eyuditor'da aç
-        for (int i = 0; i < fileCount; i++) {
-          if (fileList[i] == renamingInput) { selectedFile = i; break; }
-        }
-      }
-      renamingActive = false; renamingInput = ""; fileMenuAction = "";
-      fileManagerNeedsRedraw = true;
-    } else if (key.isEscape) {
-      renamingActive = false; renamingInput = ""; fileMenuAction = "";
-      fileManagerNeedsRedraw = true;
-    } else if (key.isBackspace) {
-      if (renamingInput.length() > 0) renamingInput.remove(renamingInput.length() - 1);
-      fileManagerNeedsRedraw = true;
-    } else if (key.printableChar != 0) {
-      renamingInput += key.printableChar;
-      fileManagerNeedsRedraw = true;
-    }
-    return;
-  }
-
-  // ── Hedef yol giriş modu (copy/move) ──
-  if (fileMenuAction == "copy_dest" || fileMenuAction == "move_dest") {
-    if (key.isEnter && renamingInput.length() > 0) {
-      if (fileMenuAction == "copy_dest")
-        copyFile(fileSourcePath, renamingInput);
-      else
-        moveFile(fileSourcePath, renamingInput);
-      renamingInput = ""; fileMenuAction = ""; fileSourcePath = "";
-      fileManagerNeedsRedraw = true;
-    } else if (key.isEscape) {
-      renamingInput = ""; fileMenuAction = ""; fileSourcePath = "";
-      fileManagerNeedsRedraw = true;
-    } else if (key.isBackspace) {
-      if (renamingInput.length() > 0) renamingInput.remove(renamingInput.length() - 1);
-      fileManagerNeedsRedraw = true;
-    } else if (key.printableChar != 0) {
-      renamingInput += key.printableChar;
-      fileManagerNeedsRedraw = true;
-    }
-    return;
-  }
-
-  // ── Normal Gezinti Modları ──
-  if (key.isArrow && key.arrowDirection == 0) {
-    if (selectedFile > 0) selectedFile--;
-    fmHoverIndex = selectedFile; // Hover senkronize et
-    fileManagerNeedsRedraw = true;
-  } else if (key.isArrow && key.arrowDirection == 1) {
-    if (selectedFile < fileCount - 1) selectedFile++;
-    fmHoverIndex = selectedFile; // Hover senkronize et
-    fileManagerNeedsRedraw = true;
-  } else if (key.normalizedKey == "w") {
-    if (selectedFile > 0) selectedFile--;
-    fmHoverIndex = selectedFile;
-    fileManagerNeedsRedraw = true;
-  } else if (key.normalizedKey == "s") {
-    if (selectedFile < fileCount - 1) selectedFile++;
-    fmHoverIndex = selectedFile;
-    fileManagerNeedsRedraw = true;
-
-  // Enter: dizine gir veya dosyayı aç
-  } else if (key.isEnter) {
-    if (fileCount == 0) return;
-    String n = fileList[selectedFile];
-    if (n.startsWith("[")) {
-      currentFilePath += n.substring(1, n.length() - 1) + "/";
-      selectedFile = 0; scanFiles();
-    } else {
-      editFile(n);
-    }
-    fileManagerNeedsRedraw = true;
-
-  // E: Eyuditor'da aç (her zaman)
-  } else if (key.normalizedKey == "e" || key.normalizedKey == "E") {
-    if (fileCount > 0 && !fileList[selectedFile].startsWith("["))
-      editFile(fileList[selectedFile]);
-
-  // N: Yeni dosya oluştur
-  } else if (key.normalizedKey == "n" || key.normalizedKey == "N") {
-    renamingActive = true; renamingInput = ""; fileMenuAction = "new";
-    desktopMessage = "Yeni dosya adi: (Enter=olustur, ESC=iptal)";
-    fileManagerNeedsRedraw = true;
-
-  // R: Yeniden adlandır
-  } else if (key.normalizedKey == "r" || key.normalizedKey == "R") {
-    if (fileCount > 0 && !fileList[selectedFile].startsWith("[")) {
-      fileSourcePath = fileList[selectedFile];
-      renamingInput = fileList[selectedFile];  // Mevcut adla başla
-      renamingActive = true; fileMenuAction = "rename";
-      desktopMessage = "Yeni ad: (Enter=onayla, ESC=iptal)";
-      fileManagerNeedsRedraw = true;
-    }
-
-  // C: Dosyayı kopyala (hedef yol sor)
-  } else if (key.normalizedKey == "c" || key.normalizedKey == "C") {
-    if (fileCount > 0 && !fileList[selectedFile].startsWith("[")) {
-      fileSourcePath = currentFilePath + fileList[selectedFile];
-      renamingInput  = fileSourcePath;   // hedef yol girişi
-      fileMenuAction = "copy_dest";
-      desktopMessage = "Kopyala hedef: (Enter=kopyala, ESC=iptal)";
-      fileManagerNeedsRedraw = true;
-    }
-
-  // M: Dosyayı taşı (hedef yol sor)
-  } else if (key.normalizedKey == "m" || key.normalizedKey == "M") {
-    if (fileCount > 0 && !fileList[selectedFile].startsWith("[")) {
-      fileSourcePath = currentFilePath + fileList[selectedFile];
-      renamingInput  = fileSourcePath;
-      fileMenuAction = "move_dest";
-      desktopMessage = "Tasi hedef: (Enter=tasi, ESC=iptal)";
-      fileManagerNeedsRedraw = true;
-    }
-
-  // I: Dosya bilgisi (metadata)
-  } else if (key.normalizedKey == "i" || key.normalizedKey == "I") {
-    if (fileCount > 0)
-      showFileMetadata(fileList[selectedFile].startsWith("[")
-        ? fileList[selectedFile].substring(1, fileList[selectedFile].length()-1)
-        : fileList[selectedFile]);
-
-  // D: Sil
-  } else if (key.normalizedKey == "d" || key.normalizedKey == "D") {
-    if (fileCount > 0 && !fileList[selectedFile].startsWith("[")) {
-      deleteFile(fileList[selectedFile]);
-    }
-
-  // ESC: Üst dizin / çıkış
-  } else if (key.isEscape) {
-    if (currentFilePath != "/") {
-      int ls = currentFilePath.lastIndexOf('/', currentFilePath.length() - 2);
-      currentFilePath = (ls >= 0) ? currentFilePath.substring(0, ls+1) : "/";
-      selectedFile = 0; scanFiles();
-      fileManagerNeedsRedraw = true;
-    } else {
-      showFileManager = false; currentApp = "";
-      desktopNeedsRedraw = true; staticBackgroundDrawn = false;
-    }
-  }
-}
 
 // ============================================================
 // === ESDOS SHELL ===========================================
 // ============================================================
 
 void addEsdosOutput(String line) {
-  if (esdosOutputCount < 15) esdosOutput[esdosOutputCount++] = line;
+  if (esdosOutputCount < MAX_ESDOS_OUTPUT) esdosOutput[esdosOutputCount++] = line;
   else {
-    for (int i = 0; i < 14; i++) esdosOutput[i] = esdosOutput[i+1];
-    esdosOutput[14] = line;
+    for (int i = 0; i < MAX_ESDOS_OUTPUT - 1; i++) esdosOutput[i] = esdosOutput[i+1];
+    esdosOutput[MAX_ESDOS_OUTPUT - 1] = line;
   }
   esdosNeedsRedraw = true;
 }
 
 // Yardımcı: tam yol
-static String esdosFullPath(String p) {
+String esdosFullPath(String p) {
   if (p.length() == 0) return esdosCurrentPath;
+  if (p.startsWith("/sd/")) p = p.substring(3);
+  else if (p.startsWith("sd/")) p = p.substring(2);
+  else if (p == "/sd" || p == "sd") p = "/";
   if (p.startsWith("/") || p.startsWith("http://") || p.startsWith("https://")) return p;
   return esdosCurrentPath + p;
 }
@@ -461,9 +209,9 @@ void executeEsdosCommand(String cmd) {
   // ── Dosya sistemi ──────────────────────────────────────────
   if (c == "ls" || c == "dir") {
     String path = p.length() > 0 ? esdosFullPath(p) : esdosCurrentPath;
-    // Bazi SD lib versiyonlari trailing slash ile dizin acamiyor
     String openPath = path;
     if (openPath.length() > 1 && openPath.endsWith("/")) openPath.remove(openPath.length()-1);
+    if (openPath.length() == 0) openPath = "/";
     File r = SD.open(openPath);
     if (!r || !r.isDirectory()) { addEsdosOutput("Hata: klasor acilamadi: " + openPath); return; }
     int count = 0;
@@ -607,6 +355,82 @@ void executeEsdosCommand(String cmd) {
       addEsdosOutput(String(buf));
     } else addEsdosOutput("Hafiza birimi algilanamadi.");
 
+  } else if (c == "sdinfo" || c == "storage") {
+    SDInfoStruct info = EyuFS.getSDInfo();
+    auto formatB = [](uint64_t bytes) -> String {
+        if (bytes >= (1ULL << 30)) {
+            float gb = (float)bytes / (1024.0f * 1024.0f * 1024.0f);
+            return String(gb, 2) + " GB (" + String((uint64_t)(bytes / (1024 * 1024))) + " MB)";
+        } else if (bytes >= (1ULL << 20)) {
+            float mb = (float)bytes / (1024.0f * 1024.0f);
+            return String(mb, 2) + " MB (" + String((uint64_t)(bytes / 1024)) + " KB)";
+        } else if (bytes >= 1024) {
+            float kb = (float)bytes / 1024.0f;
+            return String(kb, 2) + " KB (" + String(bytes) + " B)";
+        }
+        return String(bytes) + " B";
+    };
+
+    addEsdosOutput("--- SD / DEPOLAMA DONANIM BILGISI ---");
+    addEsdosOutput(" Baglanti Protokolu: " + info.mode);
+    addEsdosOutput(" Kart / Medya Turu:  " + info.cardType);
+    addEsdosOutput(" Otobus Frekansi:    " + String(info.frequencyHz / 1000000) + " MHz (" + String(info.frequencyHz) + " Hz)");
+    addEsdosOutput(" Sektor / Blok:      " + String(info.sectorSize) + " Byte");
+    addEsdosOutput(" Toplam Kapasite:    " + formatB(info.totalBytes));
+    addEsdosOutput(" Kullanilan Alan:    " + formatB(info.usedBytes));
+    addEsdosOutput(" Bos Depolama Alani: " + formatB(info.freeBytes));
+
+  } else if (c == "sdmode") {
+    if (p == "spi") {
+        sdMode = 0; saveSettings();
+        addEsdosOutput("SD Modu 'SPI' yapildi. Etkinlesmesi icin 'reboot' atin.");
+    } else if (p == "sdmmc1") {
+        sdMode = 1; saveSettings();
+        addEsdosOutput("SD Modu 'SDMMC 1-Bit' yapildi. Etkinlesmesi icin 'reboot' atin.");
+    } else if (p == "sdmmc4") {
+        sdMode = 2; saveSettings();
+        addEsdosOutput("SD Modu 'SDMMC 4-Bit' yapildi. Etkinlesmesi icin 'reboot' atin.");
+    } else {
+        addEsdosOutput("Kullanim: sdmode <spi | sdmmc1 | sdmmc4>");
+    }
+
+  } else if (c == "vgamode") {
+    int mode = p.toInt();
+    if (mode == 3 || mode == 8) {
+        vgaBitMode = mode; saveSettings();
+        addEsdosOutput("VGA Modu '" + String(vgaBitMode) + "-Bit' yapildi. Etkinlesmesi icin 'reboot' atin.");
+    } else {
+        addEsdosOutput("Kullanim: vgamode <3 | 8>");
+    }
+
+  } else if (c == "setpin") {
+    int spIdx = p.indexOf(' ');
+    if (spIdx != -1) {
+        String pinName = p.substring(0, spIdx); pinName.toLowerCase();
+        int pinVal = p.substring(spIdx + 1).toInt();
+        if (pinName == "audio" || pinName == "sound") {
+            audioPin = pinVal; saveSettings();
+            addEsdosOutput("Audio PDM Pini GPIO " + String(audioPin) + " yapildi.");
+        } else if (pinName == "cs") {
+            sdPinCS = pinVal; saveSettings();
+            addEsdosOutput("SD CS Pini GPIO " + String(sdPinCS) + " yapildi.");
+        } else if (pinName == "sck" || pinName == "clk") {
+            sdPinSCK = pinVal; saveSettings();
+            addEsdosOutput("SD SCK Pini GPIO " + String(sdPinSCK) + " yapildi.");
+        } else if (pinName == "mosi" || pinName == "cmd") {
+            sdPinMOSI = pinVal; saveSettings();
+            addEsdosOutput("SD MOSI Pini GPIO " + String(sdPinMOSI) + " yapildi.");
+        } else if (pinName == "miso" || pinName == "d0") {
+            sdPinMISO = pinVal; saveSettings();
+            addEsdosOutput("SD MISO Pini GPIO " + String(sdPinMISO) + " yapildi.");
+        } else {
+            addEsdosOutput("Bilinmeyen pin. Desteklenen: audio, cs, sck, mosi, miso");
+        }
+        addEsdosOutput("NOT: Değişikliğin uygulanması için 'reboot' atın.");
+    } else {
+        addEsdosOutput("Kullanim: setpin <audio|cs|sck|mosi|miso> <gpio_num>");
+    }
+
   } else if (c == "usbinfo") {
     if (usbPresent) {
       addEsdosOutput("CH375 USB Host: Bagli ve Monte Edilmis");
@@ -670,6 +494,143 @@ void executeEsdosCommand(String cmd) {
       addEsdosOutput("Silme hatasi!");
     }
 
+  // ── EyuMirror PC Ekran Yansıtma & Kontrol ──────────────────
+  } else if (c == "mirror" || c == "eyumirror") {
+    String p1 = "";
+    String p2 = "";
+    int spIdx = p.indexOf(' ');
+    if (spIdx != -1) {
+      p1 = p.substring(0, spIdx);
+      p2 = p.substring(spIdx + 1);
+      p1.trim();
+      p2.trim();
+    } else {
+      p1 = p;
+      p1.trim();
+    }
+
+    if (p1 == "status") {
+      addEsdosOutput("=== EyuMirror Durumu ===");
+      addEsdosOutput("UART (Serial): " + String(isEyuMirrorSerialActive() ? "AKTIF (2000000 Baud)" : "PASIF (115200 Baud)") + 
+                     " | Acilista: " + (mirrorAutoStartUart ? "ON" : "OFF"));
+      String tcpState = "PASIF";
+      if (isEyuMirrorTcpActive()) {
+        tcpState = "AKTIF (Istemci Bagli)";
+      } else if (isEyuMirrorTcpServerRunning()) {
+        tcpState = "DINLIYOR (Port: " + String(mirrorTcpPort) + ")";
+      }
+      addEsdosOutput("Wi-Fi TCP: " + tcpState + " | Acilista: " + (mirrorAutoStartTcp ? "ON" : "OFF"));
+      if (WiFi.status() == WL_CONNECTED) {
+        addEsdosOutput("  IP: " + WiFi.localIP().toString() + " | Port: " + String(mirrorTcpPort));
+      } else {
+        addEsdosOutput("  Wi-Fi: Bagli degil");
+      }
+    } else if (p1 == "uart") {
+      if (p2 == "on" || p2 == "start" || p2 == "1") {
+        startEyuMirror();
+        addEsdosOutput("EyuMirror UART: AKTIF! (2000000 Baud).");
+      } else if (p2 == "off" || p2 == "stop" || p2 == "0") {
+        stopEyuMirror();
+        addEsdosOutput("EyuMirror UART: Durduruldu (115200 Baud).");
+      } else {
+        addEsdosOutput("Kullanim: mirror uart <on|off>");
+        addEsdosOutput("Mevcut Durum: " + String(isEyuMirrorSerialActive() ? "AKTIF" : "PASIF"));
+      }
+    } else if (p1 == "tcp") {
+      if (p2 == "on" || p2 == "start" || p2 == "1") {
+        startEyuMirrorTcp();
+        addEsdosOutput("EyuMirror TCP: AKTIF! (Port: " + String(mirrorTcpPort) + ").");
+        if (WiFi.status() == WL_CONNECTED) {
+          addEsdosOutput("IP: " + WiFi.localIP().toString());
+        } else {
+          addEsdosOutput("Uyari: Wi-Fi henuz bagli degil.");
+        }
+      } else if (p2 == "off" || p2 == "stop" || p2 == "0") {
+        stopEyuMirrorTcp();
+        addEsdosOutput("EyuMirror TCP: Durduruldu.");
+      } else {
+        addEsdosOutput("Kullanim: mirror tcp <on|off>");
+        addEsdosOutput("Mevcut Durum: " + String(isEyuMirrorTcpActive() ? "AKTIF (Bagli)" : (isEyuMirrorTcpServerRunning() ? "DINLIYOR" : "PASIF")));
+      }
+    } else if (p1 == "on" || p1 == "start" || p1 == "1") {
+      startEyuMirror();
+      startEyuMirrorTcp();
+      addEsdosOutput("EyuMirror: Hem UART hem TCP baslatildi.");
+      if (WiFi.status() == WL_CONNECTED) {
+        addEsdosOutput("Wi-Fi IP: " + WiFi.localIP().toString() + " | Port: " + String(mirrorTcpPort));
+      }
+    } else if (p1 == "off" || p1 == "stop" || p1 == "0") {
+      stopEyuMirror();
+      stopEyuMirrorTcp();
+      addEsdosOutput("EyuMirror: Hem UART hem TCP durduruldu.");
+    } else if (p1 == "autostart" || p1 == "auto") {
+      String subTarget = "";
+      String subVal = "";
+      int subSp = p2.indexOf(' ');
+      if (subSp != -1) {
+        subTarget = p2.substring(0, subSp);
+        subVal = p2.substring(subSp + 1);
+        subTarget.trim();
+        subVal.trim();
+      } else {
+        subVal = p2;
+        subVal.trim();
+      }
+
+      bool turnOn = (subVal == "on" || subVal == "1" || subVal == "true" || subVal == "acik");
+      bool turnOff = (subVal == "off" || subVal == "0" || subVal == "false" || subVal == "kapali");
+
+      if (subTarget == "uart") {
+        if (turnOn || turnOff) {
+          mirrorAutoStartUart = turnOn;
+          saveSettings();
+          addEsdosOutput("EyuMirror UART Otomatik Baslatma: " + String(turnOn ? "ACIK" : "KAPALI") + " (settings.json)");
+        } else {
+          addEsdosOutput("Kullanim: mirror autostart uart <on|off>");
+        }
+      } else if (subTarget == "tcp") {
+        if (turnOn || turnOff) {
+          mirrorAutoStartTcp = turnOn;
+          saveSettings();
+          addEsdosOutput("EyuMirror TCP Otomatik Baslatma: " + String(turnOn ? "ACIK" : "KAPALI") + " (settings.json)");
+        } else {
+          addEsdosOutput("Kullanim: mirror autostart tcp <on|off>");
+        }
+      } else if (turnOn || turnOff) {
+        mirrorAutoStartUart = turnOn;
+        mirrorAutoStartTcp = turnOn;
+        saveSettings();
+        addEsdosOutput("EyuMirror (UART & TCP) Otomatik Baslatma: " + String(turnOn ? "ACIK" : "KAPALI") + " (settings.json)");
+      } else {
+        addEsdosOutput("EyuMirror Otomatik Baslatma (settings.json):");
+        addEsdosOutput("  UART: " + String(mirrorAutoStartUart ? "ACIK" : "KAPALI"));
+        addEsdosOutput("  TCP:  " + String(mirrorAutoStartTcp ? "ACIK" : "KAPALI"));
+        addEsdosOutput("Kullanim:");
+        addEsdosOutput("  mirror autostart uart <on|off>");
+        addEsdosOutput("  mirror autostart tcp <on|off>");
+        addEsdosOutput("  mirror autostart <on|off>");
+      }
+    } else if (p1 == "port") {
+      int newPort = p2.toInt();
+      if (newPort > 0 && newPort <= 65535) {
+        mirrorTcpPort = (uint16_t)newPort;
+        saveSettings();
+        addEsdosOutput("EyuMirror TCP Portu: " + String(mirrorTcpPort) + " (settings.json)");
+      } else {
+        addEsdosOutput("Mevcut Port: " + String(mirrorTcpPort));
+        addEsdosOutput("Kullanim: mirror port <1-65535>");
+      }
+    } else {
+      addEsdosOutput("=== EyuMirror Kullanim ===");
+      addEsdosOutput("  mirror uart <on|off>       - USB Seri yansitma");
+      addEsdosOutput("  mirror tcp <on|off>        - Wi-Fi TCP yansitma");
+      addEsdosOutput("  mirror <on|off>            - UART ve TCP'yi baslat/durdur");
+      addEsdosOutput("  mirror status              - Detayli durum ve IP bilgisi");
+      addEsdosOutput("  mirror autostart uart <on|off> - UART acilista baslat (settings.json)");
+      addEsdosOutput("  mirror autostart tcp <on|off>  - TCP acilista baslat (settings.json)");
+      addEsdosOutput("  mirror port <port>         - TCP dinleme portunu ayarla");
+    }
+
 
   // ── Script çalıştır ───────────────────────────────────────
   } else if (c == "run") {
@@ -706,40 +667,132 @@ void executeEsdosCommand(String cmd) {
     retrySDCard();
     addEsdosOutput(sdCardPresent ? "SD Kart Baglandi OK!" : "SD Kart Baglanti Hatasi!");
 
+  } else if (c == "sdmode") {
+    if (p.length() > 0) {
+      String modeInput = p;
+      modeInput.toLowerCase(); modeInput.trim();
+      if (modeInput == "spi" || modeInput == "0") sdMode = 0;
+      else if (modeInput == "sdmmc1" || modeInput == "1" || modeInput == "sdmmc") sdMode = 1;
+      else if (modeInput == "sdmmc4" || modeInput == "2" || modeInput == "4bit") sdMode = 2;
+      else {
+        addEsdosOutput("Gecersiz mod! (spi/0, sdmmc1/1, sdmmc4/2)");
+        return;
+      }
+      saveSettings();
+      const char* modeNames[] = {"SPI", "SDMMC 1-Bit", "SDMMC 4-Bit"};
+      addEsdosOutput("SD Modu " + String(modeNames[sdMode]) + " olarak ayarlandi. Yeniden deneniyor...");
+      retrySDCard();
+      addEsdosOutput(sdCardPresent ? "SD Kart Baglandi OK!" : "SD Kart Baglanti Hatasi!");
+    } else {
+      const char* modeNames[] = {"SPI", "SDMMC 1-Bit", "SDMMC 4-Bit"};
+      addEsdosOutput("Mevcut SD Modu: " + String(modeNames[sdMode]));
+      addEsdosOutput("Kullanim: sdmode <spi|sdmmc1|sdmmc4>");
+    }
+
   } else if (c == "edit" || c == "open") {
     String path = esdosFullPath(p);
     openEyuditor(path);
     showEsdos = false;
 
+  } else if (c == "retro" || c == "gb") {
+    if (p == "audio" || p == "sound") {
+      addEsdosOutput(String("Retro Ses Cikisi: ") + (retroUseI2S ? "I2S DAC (16-Bit Stereo)" : "Buzzer (PWM - GPIO " + String(buzzerPin) + ") [Varsayilan]"));
+      addEsdosOutput("Degistirmek icin: retro audio buzzer | retro audio i2s");
+      return;
+    } else if (p == "audio buzzer" || p == "sound buzzer") {
+      retroUseI2S = false;
+      addEsdosOutput("Retro Ses Cikisi: BUZZER (Varsayilan) olarak ayarlandi.");
+      return;
+    } else if (p == "audio i2s" || p == "sound i2s") {
+      retroUseI2S = true;
+      addEsdosOutput("Retro Ses Cikisi: I2S DAC olarak ayarlandi.");
+      return;
+    }
+    String path = (p.length() > 0) ? esdosFullPath(p) : "";
+    showEsdos = false;
+    currentApp = "";
+    openRetro(path);
+
   } else if (c == "fm" || c == "files") {
     showEsdos = false;
-    openFileManager();
+    currentApp = "";
+    openFileManager(p.length() > 0 ? p : esdosCurrentPath);
 
-  // ── Sistem bilgisi ────────────────────────────────────────
+  // ── Sistem & Bellek Profiler ────────────────────────────────
   } else if (c == "mem" || c == "free") {
-    // SRAM (Internal RAM)
-    uint32_t sramTotal = heap_caps_get_total_size(MALLOC_CAP_INTERNAL);
-    uint32_t sramFree = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
-    uint32_t sramMin = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
-    uint32_t sramMax = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
-    
-    // PSRAM (External RAM)
-    uint32_t psramTotal = heap_caps_get_total_size(MALLOC_CAP_SPIRAM);
-    uint32_t psramFree = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
-    uint32_t psramMin = heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM);
-    uint32_t psramMax = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
-
-    addEsdosOutput("--- INTERNAL SRAM ---");
-    addEsdosOutput("Total: " + String(sramTotal/1024) + " KB | Free: " + String(sramFree/1024) + " KB");
-    addEsdosOutput("MinFree: " + String(sramMin/1024) + " KB | MaxBlk: " + String(sramMax/1024) + " KB");
-    
-    if (psramTotal > 0) {
-      addEsdosOutput("--- EXTERNAL PSRAM ---");
-      addEsdosOutput("Total: " + String(psramTotal/1024) + " KB | Free: " + String(psramFree/1024) + " KB");
-      addEsdosOutput("MinFree: " + String(psramMin/1024) + " KB | MaxBlk: " + String(psramMax/1024) + " KB");
+    if (p == "sram" || p == "detailed" || p == "full" || p == "harita") {
+      auto lines = SysProfiler::getSramReportLines();
+      for (const auto &l : lines) addEsdosOutput(l);
+    } else if (p == "tasks" || p == "ps") {
+      auto lines = SysProfiler::getTaskMonitorLines();
+      for (const auto &l : lines) addEsdosOutput(l);
+    } else if (p == "cpu" || p == "top") {
+      auto lines = SysProfiler::getCpuLoadLines();
+      for (const auto &l : lines) addEsdosOutput(l);
+    } else if (p == "psram") {
+      auto lines = SysProfiler::getPsramReportLines();
+      for (const auto &l : lines) addEsdosOutput(l);
+    } else if (p == "subsys") {
+      auto lines = SysProfiler::getSubsystemMemoryLines();
+      for (const auto &l : lines) addEsdosOutput(l);
     } else {
-      addEsdosOutput("--- NO PSRAM DETECTED ---");
+      // Hızlı Özet
+      uint32_t sramTotal = heap_caps_get_total_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+      uint32_t sramFree  = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+      uint32_t sramMin   = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+      uint32_t sramMax   = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+      
+      uint32_t psramTotal = heap_caps_get_total_size(MALLOC_CAP_SPIRAM);
+      uint32_t psramFree  = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+      uint32_t psramMin   = heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM);
+      uint32_t psramMax   = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
+
+      addEsdosOutput("--- INTERNAL SRAM ---");
+      addEsdosOutput("Total: " + String(sramTotal/1024) + " KB | Free: " + String(sramFree/1024) + " KB");
+      addEsdosOutput("MinFree: " + String(sramMin/1024) + " KB | MaxBlk: " + String(sramMax/1024) + " KB");
+      
+      if (psramTotal > 0) {
+        addEsdosOutput("--- EXTERNAL PSRAM ---");
+        addEsdosOutput("Total: " + String(psramTotal/1024) + " KB | Free: " + String(psramFree/1024) + " KB");
+        addEsdosOutput("MinFree: " + String(psramMin/1024) + " KB | MaxBlk: " + String(psramMax/1024) + " KB");
+      } else {
+        addEsdosOutput("--- NO PSRAM DETECTED ---");
+      }
+      addEsdosOutput("-> Komutlar: sram, tasks, cpu, psram, subsys, sysinfo");
     }
+
+  } else if (c == "sram") {
+    auto lines = SysProfiler::getSramReportLines();
+    for (const auto &l : lines) addEsdosOutput(l);
+
+  } else if (c == "tasks" || c == "ps") {
+    auto lines = SysProfiler::getTaskMonitorLines();
+    for (const auto &l : lines) addEsdosOutput(l);
+
+  } else if (c == "top" || c == "cpu") {
+    auto lines = SysProfiler::getCpuLoadLines();
+    for (const auto &l : lines) addEsdosOutput(l);
+
+  } else if (c == "psram") {
+    auto lines = SysProfiler::getPsramReportLines();
+    for (const auto &l : lines) addEsdosOutput(l);
+
+  } else if (c == "subsys") {
+    auto lines = SysProfiler::getSubsystemMemoryLines();
+    for (const auto &l : lines) addEsdosOutput(l);
+
+  } else if (c == "sysinfo" || c == "profiler") {
+    auto l1 = SysProfiler::getSramReportLines();
+    for (const auto &l : l1) addEsdosOutput(l);
+    auto l2 = SysProfiler::getCpuLoadLines();
+    for (const auto &l : l2) addEsdosOutput(l);
+    auto l3 = SysProfiler::getTaskMonitorLines();
+    for (const auto &l : l3) addEsdosOutput(l);
+    auto l4 = SysProfiler::getPsramReportLines();
+    for (const auto &l : l4) addEsdosOutput(l);
+    auto l5 = SysProfiler::getSubsystemMemoryLines();
+    for (const auto &l : l5) addEsdosOutput(l);
+    SysProfiler::logAllToLogcat();
 
   } else if (c == "uptime") {
     uint32_t s = millis() / 1000;
@@ -751,7 +804,8 @@ void executeEsdosCommand(String cmd) {
     addEsdosOutput("Cip Sicakligi: " + String(t, 1) + " C");
 
   } else if (c == "ver" || c == "version") {
-    addEsdosOutput("EyudiOS S3 Edition - EsDOS v2.1");
+    addEsdosOutput(EYUDIOS_FULL_VERSION " - " ESDOS_FULL_NAME);
+    addEsdosOutput(EYUSCRIPT_FULL_NAME " | " WEBBROWSER_FULL_NAME);
     addEsdosOutput("ESP32-S3 @ " + String(ESP.getCpuFreqMHz()) + " MHz");
 
   } else if (c == "reset" || c == "reboot") {
@@ -772,13 +826,47 @@ void executeEsdosCommand(String cmd) {
       wifiConnected = false;
       addEsdosOutput("WiFi kesildi.");
     } else if (p == "scan") {
-      addEsdosOutput("Taranıyor...");
+      addEsdosOutput("WiFi aglari taraniyor...");
+      esdosNeedsRedraw = true;
+      if (systemMutex && xSemaphoreTakeRecursive(systemMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+        drawEsdos(); videodisplay.show();
+        xSemaphoreGiveRecursive(systemMutex);
+      }
+      
       WiFi.mode(WIFI_STA);
-      int n = WiFi.scanNetworks();
-      if (n <= 0) { addEsdosOutput("Ag bulunamadi."); }
-      else {
-        for (int i = 0; i < n && i < 8; i++)
-          addEsdosOutput(String(i) + ": " + WiFi.SSID(i) + " (" + WiFi.RSSI(i) + " dBm)");
+      WiFi.disconnect(false);
+      vTaskDelay(pdMS_TO_TICKS(100));
+      
+      int n = WiFi.scanNetworks(false, true); // Async scan = false, show_hidden = true
+      if (n <= 0) { 
+        addEsdosOutput("Ag bulunamadi veya tarama zaman asimi!"); 
+        vkbCallbackType = "";
+      } else {
+        wifiNetworkCount = 0;
+        addEsdosOutput("--- " + String(n) + " Ag Bulundu ---");
+        for (int i = 0; i < n && i < 15; i++) {
+          wifiNetworks[i] = WiFi.SSID(i);
+          wifiNetworkCount++;
+          String sec = (WiFi.encryptionType(i) == WIFI_AUTH_OPEN) ? "[ACIK]" : "[SIFRELI]";
+          addEsdosOutput(String(i + 1) + ". " + WiFi.SSID(i) + " (" + String(WiFi.RSSI(i)) + " dBm) " + sec);
+        }
+        addEsdosOutput("---");
+        addEsdosOutput("Baglanmak istediginiz ag numarasini girin (1-" + String(wifiNetworkCount) + "):");
+        vkbCallbackType = "wifi_select_index";
+        esdosCommand = ""; esdosCursorPos = 0;
+      }
+      WiFi.scanDelete();
+    } else if (p.length() > 0 && isDigit(p[0])) {
+      int idx = p.toInt() - 1;
+      if (idx >= 0 && idx < wifiNetworkCount) {
+        String targetSSID = wifiNetworks[idx];
+        addEsdosOutput("Secilen Ag: " + targetSSID);
+        addEsdosOutput("Sifreyi girin ve Enter'a basin:");
+        vkbCallbackType = "wifi_inline";
+        vkbCallbackParam = targetSSID;
+        esdosCommand = ""; esdosCursorPos = 0;
+      } else {
+        addEsdosOutput("Gecersiz ag numarasi! (1-" + String(wifiNetworkCount) + ")");
       }
     } else if (p.indexOf(' ') != -1) {
       // wifi SSID pass — non-blocking spinner ile baglan
@@ -812,6 +900,7 @@ void executeEsdosCommand(String cmd) {
         currentSSID = ssid;
         wifiSSID = ssid; wifiPassword = pass;
         saveWiFiCredentials();
+        blinkStatusLED(EYU_LED_GREEN, 2, 100);
         addEsdosOutput("Baglandi! IP: " + WiFi.localIP().toString());
       } else {
         wifiConnected = false;
@@ -858,7 +947,7 @@ void executeEsdosCommand(String cmd) {
       HttpGetResult* r = (HttpGetResult*)pv;
       HTTPClient http; http.setTimeout(10000);
       http.begin(r->url);
-      http.addHeader("User-Agent", "EyudiOS/1.0");
+      http.addHeader("User-Agent", EYUDIOS_USER_AGENT_SHORT);
       int code = http.GET();
       if (code == 200) {
         String body = http.getString();
@@ -1040,32 +1129,200 @@ void executeEsdosCommand(String cmd) {
   } else if (c == "help") {
     int page = p.toInt();
     if (page <= 1) {
-      addEsdosOutput("=== EsDOS Yardim [1/3] ===");
-      addEsdosOutput("ls/dir [yol]     - Dizin listele");
-      addEsdosOutput("cd <yol|..>      - Dizin degistir");
-      addEsdosOutput("pwd              - Mevcut yol");
-      addEsdosOutput("cat/type <dosya> - Dosyayi goster");
-      addEsdosOutput("mkdir/rmdir <ad> - Klasor islemleri");
-      addEsdosOutput("rm/del/cp/mv     - Dosya islemleri");
-      addEsdosOutput("> help 2 (Script & Sistem)");
+      addEsdosOutput("=== EsDOS Yardim [1/6] (Dosya & Depolama) ===");
+      addEsdosOutput("ls / dir [yol]   - Dizin icerigini listele");
+      addEsdosOutput("cd <yol|..>      - Dizin degistir | pwd");
+      addEsdosOutput("cat/type/head    - Dosya icerigini oku");
+      addEsdosOutput("mkdir/rmdir <ad> - Klasor olustur/sil");
+      addEsdosOutput("rm/del/cp/mv     - Dosya sil/kopyala/tasi");
+      addEsdosOutput("touch/mk <ad>    - Bos dosya olustur");
+      addEsdosOutput("unzip <zip> <h>  - ZIP arşivi cikart");
+      addEsdosOutput("sdinfo/sdmode    - SD detay & mod degistir (0-2)");
+      addEsdosOutput("> help 2 (Sistem & Donanim)");
     } else if (page == 2) {
-      addEsdosOutput("=== EsDOS Yardim [2/3] ===");
-      addEsdosOutput("run <dosya.eyu>  - Script calistir");
-      addEsdosOutput("runbg/bglist/bgkill - Arkaplan");
-      addEsdosOutput("edit/open <dosya>- Editor / fm (dosya yon)");
-      addEsdosOutput("mem/free/uptime  - Sistem bilgisi");
-      addEsdosOutput("ver/reset/temp   - Cihaz bilgisi");
-      addEsdosOutput("wifi status/scan - Ag islemleri");
-      addEsdosOutput("> help 3 (HW & Multimedya)");
+      addEsdosOutput("=== EsDOS Yardim [2/6] (Sistem & Donanim) ===");
+      addEsdosOutput("run <f.eyu> [-fps]- Script calistir");
+      addEsdosOutput("runbg/bglist/bgkill - Arkaplan scriptleri");
+      addEsdosOutput("edit/open/fm     - Editor & Dosya Yoneticisi");
+      addEsdosOutput("mem/sram/psram   - SRAM/PSRAM detayli harita");
+      addEsdosOutput("tasks/cpu/subsys - Gorevler, CPU yuku & Modul RAM");
+      addEsdosOutput("uptime/temp/ver  - Calisma suresi, sicaklik, surum");
+      addEsdosOutput("setpin/vgamode   - Pin & VGA (3/8-bit) ayari");
+      addEsdosOutput("grid/layout <0-2>- Masaustu duzeni (0-2)");
+      addEsdosOutput("> help 3 (Ağ & İletişim)");
+    } else if (page == 3) {
+      addEsdosOutput("=== EsDOS Yardim [3/6] (Ağ & İletişim) ===");
+      addEsdosOutput("wifi [scan|off]  - WiFi aglari & baglanti");
+      addEsdosOutput("ip / ping <host> - IP adresi & ping atma");
+      addEsdosOutput("httpget/wget <u >- HTTP oku / dosya indir");
+      addEsdosOutput("udp [start|stop] - Uzaktan UDP loglama");
+      addEsdosOutput("ftp/browse <url> - FTP Sunucu & Web Tarayici");
+      addEsdosOutput("wss [connect|send]- WebSocket baglanti & mesaj");
+      addEsdosOutput("> help 4 (USB & Çevre Birimleri)");
+    } else if (page == 4) {
+      addEsdosOutput("=== EsDOS Yardim [4/6] (USB & Çevre Birimleri) ===");
+      addEsdosOutput("usbinfo/usbls/cat- CH375 USB Bellek komutlari");
+      addEsdosOutput("usbrm <dosya>    - USB bellekten dosya sil");
+      addEsdosOutput("mirror [uart|tcp|auto]- EyuMirror PC ekran yansitma & kontrol");
+      addEsdosOutput("bt [scan|off|on] - Bluetooth tarama & baglanti");
+      addEsdosOutput("pinmode <p> <m>  - Pin mod ayarla (IN/OUT/PULLUP)");
+      addEsdosOutput("dw <p> <0|1>     - DigitalWrite (Pin L/H)");
+      addEsdosOutput("dr <p> / ar <p>  - DigitalRead / AnalogRead pin");
+      addEsdosOutput("> help 5 (Ses & Video Oynatici)");
+    } else if (page == 5) {
+      addEsdosOutput("=== EsDOS Yardim [5/6] (Ses & Video Oynatici) ===");
+      addEsdosOutput("video play <f> [fps] - Video oynat (MJPEG/RAW/RGB)");
+      addEsdosOutput("video status|stop|pause|resume - Video kontrol");
+      addEsdosOutput("play <f>/radio   - Muzik & Internette Radyo");
+      addEsdosOutput("audio stop|vol   - Ses seviyesi & durdur");
+      addEsdosOutput("tone <hz> <ms>   - Bip / ton jeneratoru");
+      addEsdosOutput("bmp <f> [x] [y]  - Resim yansit / tam ekran preview");
+      addEsdosOutput("> help 6 (WAD/Doom & Loglama)");
     } else {
-      addEsdosOutput("=== EsDOS Yardim [3/3] ===");
-      addEsdosOutput("bmp <f> [x] [y]  - Resim goster");
-      addEsdosOutput("play <f>         - Muzik oynat");
-      addEsdosOutput("audio stop|pause - Ses kontrol");
-      addEsdosOutput("tone <hz> <ms>   - Bip sesi");
-      addEsdosOutput("pinmode <p> <m>  - GPIO Mode");
-      addEsdosOutput("dw/dr/ar <p> [v] - Digital/Analog IO");
-      addEsdosOutput("ftp/browse/cls   - Diger komutlar");
+      addEsdosOutput("=== EsDOS Yardim [6/6] (WAD/Doom & Loglama) ===");
+      addEsdosOutput("wad load|info|find- Doom WAD yonetimi");
+      addEsdosOutput("debug <on|off>   - Serial debug log ac/kapat");
+      addEsdosOutput("logmode <0-2>    - Log hedefi (0:Serial, 1:SD, 2:İkisi)");
+      addEsdosOutput("logmode eyuscript- EyuVM detayli debug ac/kap");
+      addEsdosOutput("wp <0-5|load f>  - Canli/Statik Duvar kagidi");
+      addEsdosOutput("clear / cls      - EsDOS ekranini temizle");
+    }
+
+  } else if (c == "logmode" || c == "log") {
+    String subCmd = p;
+    subCmd.trim();
+    if (subCmd.startsWith("eyuscript") || subCmd.startsWith("vm")) {
+      int spaceIdx = subCmd.indexOf(' ');
+      if (spaceIdx != -1) {
+        String val = subCmd.substring(spaceIdx + 1);
+        val.trim();
+        val.toLowerCase();
+        if (val == "true" || val == "1" || val == "on") {
+          vmDebugActive = true;
+        } else if (val == "false" || val == "0" || val == "off") {
+          vmDebugActive = false;
+        }
+        saveSettings();
+        addEsdosOutput("EyuVM Detayli Debug: " + String(vmDebugActive ? "ACIK (ON)" : "KAPALI (OFF)"));
+      } else {
+        addEsdosOutput("Mevcut EyuVM Debug: " + String(vmDebugActive ? "ACIK (ON)" : "KAPALI (OFF)"));
+        addEsdosOutput("Kullanim: logmode eyuscript <true|false|1|0|on|off>");
+      }
+    } else if (p.length() > 0 && isDigit(p[0])) {
+      logMode = constrain(p.toInt(), 0, 2);
+      saveSettings();
+      const char* modes[] = {"0: Serial (Seri Ekran)", "1: SD (/system_logs.txt)", "2: BOTH (Serial + SD)"};
+      addEsdosOutput("Log Modu Ayarlandi: " + String(modes[logMode]));
+    } else {
+      const char* modes[] = {"0: Serial (Seri Ekran)", "1: SD (/system_logs.txt)", "2: BOTH (Serial + SD)"};
+      addEsdosOutput("Mevcut Log Modu: " + String(modes[logMode]));
+      addEsdosOutput("Mevcut EyuVM Debug: " + String(vmDebugActive ? "ACIK" : "KAPALI"));
+      addEsdosOutput("Kullanim: logmode <0|1|2> veya logmode eyuscript <true|false>");
+      addEsdosOutput("  0: Serial (Seri Ekran / USB)");
+      addEsdosOutput("  1: SD Card (/system_logs.txt)");
+      addEsdosOutput("  2: BOTH (Serial Ekran + SD Card)");
+      addEsdosOutput("  eyuscript: EyuVM debug cikti modu");
+    }
+
+  } else if (c == "udp" || c == "udpservice") {
+    if (p == "start" || p == "on") {
+      startUdpLogService();
+      addEsdosOutput("UDP Debug Servisi Core 0 uzerinde BASLATILDI (Port: " + String(udpLogPort) + ").");
+    } else if (p == "stop" || p == "off") {
+      stopUdpLogService();
+      addEsdosOutput("UDP Debug Servisi KAPATILDI.");
+    } else if (p.startsWith("port ")) {
+      int newPort = p.substring(5).toInt();
+      if (newPort > 0 && newPort < 65535) {
+        udpLogPort = newPort;
+        if (udpLogServiceRunning) {
+          stopUdpLogService();
+          startUdpLogService();
+        }
+        addEsdosOutput("UDP Portu " + String(udpLogPort) + " olarak degistirildi.");
+      } else {
+        addEsdosOutput("Gecersiz port numarasi!");
+      }
+    } else {
+      addEsdosOutput("--- UDP DEBUG SERVISI BILGISI ---");
+      addEsdosOutput(" Durum: " + String(udpLogServiceRunning ? "AKTIF (Core 0 Task)" : "KAPALI"));
+      addEsdosOutput(" Port:  " + String(udpLogPort));
+      addEsdosOutput(" WiFi:  " + String(wifiConnected ? WiFi.localIP().toString() : "Bagli Degil"));
+      addEsdosOutput("Kullanim: udp <start | stop | port <num>>");
+    }
+
+  } else if (c == "debug") {
+    if (p == "on" || p == "1") {
+      debugMode = true;
+      saveSettings();
+      addEsdosOutput("Serial Debug modu ACILDI.");
+    } else if (p == "off" || p == "0") {
+      debugMode = false;
+      saveSettings();
+      addEsdosOutput("Serial Debug modu KAPATILDI.");
+    } else {
+      addEsdosOutput("Debug modu: " + String(debugMode ? "ACIK" : "KAPALI"));
+      addEsdosOutput("Kullanim: debug <on|off>");
+    }
+
+  } else if (c == "logcat") {
+    int page = 0;
+    if (p == "1" || p == "status 1" || p == "list 1") page = 1;
+    else if (p == "2" || p == "status 2" || p == "list 2") page = 2;
+
+    if (p == "list" || p == "status" || p.length() == 0 || page > 0) {
+      String status = getLogCategoriesStatus(page);
+      int idx = 0;
+      while (idx < (int)status.length()) {
+        int end = status.indexOf('\n', idx);
+        if (end == -1) { addEsdosOutput(status.substring(idx)); break; }
+        String line = status.substring(idx, end);
+        if (line.length() > 0) addEsdosOutput(line);
+        idx = end + 1;
+      }
+      addEsdosOutput("Kullanim: logcat <kategori> <on|off> | logcat [1|2]");
+    } else {
+      int sp2 = p.indexOf(' ');
+      if (sp2 != -1) {
+        String catStr = p.substring(0, sp2);
+        String stateStr = p.substring(sp2 + 1);
+        catStr.trim(); stateStr.trim(); stateStr.toLowerCase();
+        bool enable = (stateStr == "on" || stateStr == "1" || stateStr == "true");
+        if (setCategoryState(catStr, enable)) {
+          saveSettings();
+          addEsdosOutput("Logcat [" + catStr + "] -> " + String(enable ? "ON" : "OFF") + " (settings.json kaydedildi)");
+          if (enable && (catStr == "system" || catStr == "sys")) {
+            auto l1 = SysProfiler::getSramReportLines();
+            for (const auto &l : l1) addEsdosOutput(l);
+            auto l2 = SysProfiler::getCpuLoadLines();
+            for (const auto &l : l2) addEsdosOutput(l);
+            auto l3 = SysProfiler::getTaskMonitorLines();
+            for (const auto &l : l3) addEsdosOutput(l);
+            auto l4 = SysProfiler::getPsramReportLines();
+            for (const auto &l : l4) addEsdosOutput(l);
+            auto l5 = SysProfiler::getSubsystemMemoryLines();
+            for (const auto &l : l5) addEsdosOutput(l);
+          }
+        } else {
+          addEsdosOutput("Bilinmeyen kategori: " + catStr);
+        }
+      } else {
+        String catStr = p; catStr.trim();
+        bool st = getCategoryState(catStr);
+        addEsdosOutput("Logcat [" + catStr + "] durumu: " + String(st ? "ON" : "OFF"));
+        if (st && (catStr == "system" || catStr == "sys")) {
+          auto l1 = SysProfiler::getSramReportLines();
+          for (const auto &l : l1) addEsdosOutput(l);
+          auto l2 = SysProfiler::getCpuLoadLines();
+          for (const auto &l : l2) addEsdosOutput(l);
+          auto l3 = SysProfiler::getTaskMonitorLines();
+          for (const auto &l : l3) addEsdosOutput(l);
+          auto l4 = SysProfiler::getPsramReportLines();
+          for (const auto &l : l4) addEsdosOutput(l);
+          auto l5 = SysProfiler::getSubsystemMemoryLines();
+          for (const auto &l : l5) addEsdosOutput(l);
+        }
+      }
     }
 
 
@@ -1088,27 +1345,9 @@ void executeEsdosCommand(String cmd) {
     }
 
   } else if (c == "browse" || c == "browser") {
-    showEsdos = false; currentApp = "";
-    webBrowserContent = "";
-    webBrowserScrollY = 0;
-    webBrowserURL = p.length() > 0 ? p : "http://";
-    createWindow("Browser", "Web Browser", 10, 24, 380, 260);
-    // URL'yi arka planda yükle
-    if (p.length() > 4 && wifiConnected) {
-      webBrowserLoading = true;
-      webBrowserStatus = "Baglaniliyor...";
-      desktopNeedsRedraw = true;
-      String* urlPtr = new String(webBrowserURL);
-      xTaskCreatePinnedToCore([](void* pv) {
-        String* urlStr = (String*)pv;
-        webBrowserLoad(*urlStr);
-        delete urlStr;
-        desktopNeedsRedraw = true; // Force final redraw
-        vTaskDelete(NULL);
-      }, "wb_load", 16384, urlPtr, 1, nullptr, 0);
-    } else if (!wifiConnected) {
-      webBrowserContent = "*** WiFi bagli degil! ***\nOnce WiFi kur: wifi <ssid> <sifre>";
-    }
+    showEsdos = false;
+    currentApp = "";
+    openWebBrowser(p);
 
 
   } else if (c == "audio" || c == "play" || c == "tone") {
@@ -1153,56 +1392,178 @@ void executeEsdosCommand(String cmd) {
       addEsdosOutput("audio play|radio|stop|pause|volume|status | tone <hz> <ms>");
     }
 
-  } else if (c == "bmp" || c == "view") {
-    if (p.length() == 0) { addEsdosOutput("Kullanim: bmp [preview] <dosya> [x] [y]"); }
-    else {
-      String pathPart = p;
-      bool previewMode = false;
-      if (p.startsWith("preview ")) {
-        previewMode = true;
-        pathPart = p.substring(8);
+  } else if (c == "video" || c == "playvideo" || c == "streamvideo" || c == "vstop" || c == "vstatus") {
+    #include "VideoPlayer.h"
+    String subCmd = p;
+    subCmd.trim();
+    
+    if (c == "vstop") subCmd = "stop";
+    else if (c == "vstatus") subCmd = "status";
+
+    if (subCmd.startsWith("play ")) {
+      String filePart = subCmd.substring(5);
+      filePart.trim();
+
+      String audioParam = "";
+      int audioIdx = filePart.indexOf("-audio");
+      if (audioIdx != -1) {
+        String afterAudio = filePart.substring(audioIdx + 6);
+        afterAudio.trim();
+        filePart = filePart.substring(0, audioIdx);
+        filePart.trim();
+
+        if (afterAudio.length() > 0 && !afterAudio.startsWith("-")) {
+          int spaceIdx = afterAudio.indexOf(' ');
+          if (spaceIdx != -1) {
+            audioParam = afterAudio.substring(0, spaceIdx);
+          } else {
+            audioParam = afterAudio;
+          }
+          audioParam.trim();
+        } else {
+          audioParam = "auto";
+        }
       }
+
+      char vPath[128]; int fps = 25;
+      vPath[0] = '\0';
+      int n = sscanf(filePart.c_str(), "%127s %d", vPath, &fps);
+      if (n >= 1 && strlen(vPath) > 0) {
+        String full = esdosFullPath(vPath);
+        playVideo(full, fps, audioParam);
+      } else {
+        addEsdosOutput("Kullanim: video play <dosya|url> [fps] [-audio [ses_yolu]]");
+      }
+    } else if (subCmd == "stop") {
+      stopVideo();
+      addEsdosOutput("Video durduruldu.");
+    } else if (subCmd == "pause") {
+      pauseVideo();
+      addEsdosOutput("Video duraklatildi.");
+    } else if (subCmd == "resume") {
+      resumeVideo();
+      addEsdosOutput("Video devam ettiriliyor.");
+    } else if (subCmd == "status") {
+      addEsdosOutput(videoStatus());
+    } else {
+      addEsdosOutput("Kullanim:");
+      addEsdosOutput("  video play <f|url> [fps] [-audio [ses]] - Video & Ses Oynat");
+      addEsdosOutput("  video status                           - Oynatıcı durumu");
+      addEsdosOutput("  video stop                             - Oynatmayı durdur");
+      addEsdosOutput("  video pause|resume                     - Duraklat / Devam");
+    }
+
+  } else if (c == "bmp" || c == "view") {
+    if (p.length() == 0) {
+      addEsdosOutput("Kullanim: bmp <dosya.bmp> [x] [y] | view <dosya.bmp>");
+    } else {
+      String pathPart = p;
+      if (p.startsWith("preview ")) pathPart = p.substring(8);
       
-      char path[64]; int x=0, y=0;
-      if (sscanf(pathPart.c_str(),"%63s %d %d", path, &x, &y) >= 1) {
+      char path[64]; int userX = -1, userY = -1;
+      int parsed = sscanf(pathPart.c_str(), "%63s %d %d", path, &userX, &userY);
+      if (parsed >= 1) {
         String full = esdosFullPath(path);
-        // Temizlik: [ ] karakterlerini temizle (folder tagları karışmış olabilir)
         full.replace("[", ""); full.replace("]", "");
         
-        if (previewMode) {
-          if (!SD.exists(full)) {
-            addEsdosOutput("HATA: Dosya bulunamadi: " + full);
-            return;
-          }
-          addEsdosOutput("Onizleme aciliyor: " + full);
-          // Preview modal logic
-          bool oldShow = showEsdos;
-          bmpPreviewActive = true; 
-          videodisplay.fillScreen(COLOR_BACKGROUND);
-          videodisplay.show();
-          renderBMP(full.c_str(), 0, 0); 
-          videodisplay.show(); // Ekrana yansıt
-          addEsdosOutput("Geri donmek için bir tusa basin...");
-          videodisplay.show(); // Metni göster
-          
-          unsigned long start = millis();
-          keyEventAvailable = false; // Reset events
-          usb_left_button = false;   // Reset mouse
-          vTaskDelay(pdMS_TO_TICKS(300)); // Enter yankısını bekle
-          
-          while(millis() - start < 30000) {
-            processUSBInput();
-            if (keyEventAvailable || usb_left_button) break;
-            esp_task_wdt_reset();
-            vTaskDelay(pdMS_TO_TICKS(20));
-          }
-          bmpPreviewActive = false;
-          showEsdos = oldShow;
-          esdosNeedsRedraw = true;
-        } else {
-          addEsdosOutput("Resim yansitiliyor: " + full);
-          renderBMP(full.c_str(), x, y);
+        bool isEmbeddedBoot = (full.equalsIgnoreCase("/boot.bmp") || full.equalsIgnoreCase("boot.bmp"));
+        if (!isEmbeddedBoot && !SD.exists(full)) {
+          addEsdosOutput("HATA: Dosya bulunamadi: " + full);
+          return;
         }
+        
+        // Read BMP dimensions to center image automatically
+        int imgW = 0, imgH = 0;
+        if (isEmbeddedBoot) {
+          imgW = 100;
+          imgH = 100;
+        } else {
+          File imgF = SD.open(full);
+          if (imgF) {
+            imgF.seek(18);
+            imgF.read((uint8_t*)&imgW, 4);
+            imgF.read((uint8_t*)&imgH, 4);
+            imgF.close();
+            imgW = abs(imgW);
+            imgH = abs(imgH);
+          }
+        }
+        
+        int drawX = (userX >= 0) ? userX : ((imgW > 0 && imgW <= SCREEN_WIDTH) ? (SCREEN_WIDTH - imgW) / 2 : 0);
+        int drawY = (userY >= 0) ? userY : ((imgH > 0 && imgH <= SCREEN_HEIGHT) ? (SCREEN_HEIGHT - imgH) / 2 : 0);
+        
+        addEsdosOutput("Gorsel aciliyor: " + full + " [ESC: Cikis]");
+        
+        // Full screen viewer mode
+        bool oldShow = showEsdos;
+        viewerExitRequested = false;
+        viewerPauseToggleRequested = false;
+        bmpPreviewActive = true; 
+        
+        // Render BMP to both buffers so display remains stable during buffer swaps
+        for (int b = 0; b < 2; b++) {
+          if (systemMutex) xSemaphoreTakeRecursive(systemMutex, portMAX_DELAY);
+          videodisplay.fillScreen(COLOR_BACKGROUND);
+          renderBMP(full.c_str(), drawX, drawY, true);
+          
+          // Subtle exit hint
+          videodisplay.fillRect(SCREEN_WIDTH - 92, SCREEN_HEIGHT - 16, 88, 14, videodisplay.RGB(10, 15, 25));
+          videodisplay.drawRect(SCREEN_WIDTH - 92, SCREEN_HEIGHT - 16, 88, 14, videodisplay.RGB(0, 150, 220));
+          videodisplay.setTextSize(1);
+          videodisplay.setTextColor(videodisplay.RGB(0, 230, 255));
+          videodisplay.setCursor(SCREEN_WIDTH - 87, SCREEN_HEIGHT - 13);
+          videodisplay.print("ESC/Q: Cikis");
+          videodisplay.show();
+          if (systemMutex) xSemaphoreGiveRecursive(systemMutex);
+        }
+        
+        // Drain enter key bounce
+        unsigned long drainStart = millis();
+        while (millis() - drainStart < 250) {
+          pumpBlockingViewerInputs(true);
+          viewerExitRequested = false;
+          viewerPauseToggleRequested = false;
+          heldKeys[0x28] = false; // Enter
+          heldKeys[0x29] = false; // ESC
+          lastKeyDownHID = 0;
+          keyEventAvailable = false;
+          scriptKeyAvailable = false;
+          scriptKeyBuffer = "";
+          usb_left_button = false;
+          vTaskDelay(pdMS_TO_TICKS(10));
+        }
+
+        // Loop until ESC/Q/Backspace/Enter/Space or mouse click
+        unsigned long viewStart = millis();
+        while (millis() - viewStart < 300000) { // 5 minutes max preview
+          pumpBlockingViewerInputs(true);
+          
+          bool isEsc = viewerExitRequested || heldKeys[0x29] || (lastKeyDownHID == 0x29) || 
+                       (scriptKeyAvailable && (scriptKeyBuffer == "escape" || scriptKeyBuffer == "ESCAPE" || scriptKeyBuffer == "0x29" || scriptKeyBuffer == "\x1b"));
+          
+          if (isEsc) {
+            viewerExitRequested = false;
+            viewerPauseToggleRequested = false;
+            heldKeys[0x29] = false;
+            heldKeys[0x28] = false;
+            lastKeyDownHID = 0;
+            keyEventAvailable = false;
+            scriptKeyAvailable = false;
+            scriptKeyBuffer = "";
+            usb_left_button = false;
+            break;
+          }
+          esp_task_wdt_reset();
+          vTaskDelay(pdMS_TO_TICKS(20));
+        }
+        
+        viewerExitRequested = false;
+        viewerPauseToggleRequested = false;
+        bmpPreviewActive = false;
+        showEsdos = oldShow;
+        esdosNeedsRedraw = true;
+        desktopNeedsRedraw = true;
+        staticBackgroundDrawn = false;
       }
     }
 
@@ -1353,7 +1714,7 @@ void executeEsdosCommand(String cmd) {
     }
 
   } else if (c == "clear" || c == "cls") {
-    esdosOutputCount = 0; addEsdosOutput("EsDOS v2.1 - help yazin");
+    esdosOutputCount = 0; addEsdosOutput(ESDOS_FULL_NAME " - help yazin");
 
   } else if (c == "exit" || c == "quit") {
     showEsdos = false; currentApp = ""; desktopNeedsRedraw = true; staticBackgroundDrawn = false;
@@ -1365,15 +1726,57 @@ void executeEsdosCommand(String cmd) {
 
 // ── EsDOS Klavye Handler ─────────────────────────────────────
 void handleEsdosInputKey(ParsedKey key) {
-  // wifi_inline mod
+  // wifi_select_index mod (Ağ numarası seçimi)
+  if (vkbCallbackType == "wifi_select_index") {
+    if (key.isEnter) {
+      int idx = esdosCommand.toInt() - 1;
+      if (idx >= 0 && idx < wifiNetworkCount) {
+        String targetSSID = wifiNetworks[idx];
+        addEsdosOutput("> " + esdosCommand);
+        addEsdosOutput("Secilen Ag: " + targetSSID);
+        addEsdosOutput("Sifreyi girin ve Enter'a basin:");
+        vkbCallbackType = "wifi_inline";
+        vkbCallbackParam = targetSSID;
+        esdosCommand = ""; esdosCursorPos = 0;
+      } else {
+        addEsdosOutput("Gecersiz ag numarasi! (1-" + String(wifiNetworkCount) + ")");
+        esdosCommand = ""; esdosCursorPos = 0;
+      }
+    } else if (key.isEscape) {
+      vkbCallbackType = ""; esdosCommand = ""; esdosCursorPos = 0;
+      addEsdosOutput("WiFi secimi iptal edildi.");
+    } else if (key.isBackspace) {
+      if (esdosCursorPos > 0) {
+        esdosCommand.remove(esdosCursorPos - 1, 1);
+        esdosCursorPos--;
+      }
+    } else if (key.printableChar >= '0' && key.printableChar <= '9') {
+      esdosCommand += key.printableChar;
+      esdosCursorPos++;
+    }
+    esdosNeedsRedraw = true;
+    return;
+  }
+
+  // wifi_inline mod (Şifre girişi)
   if (vkbCallbackType == "wifi_inline") {
     if (key.isEnter) {
       String targetSSID = vkbCallbackParam;
       String targetPass = esdosCommand;
       
-      desktopMessage = "Baglaniliyor: " + targetSSID;
+      addEsdosOutput("> ********");
+      addEsdosOutput("Baglaniliyor: " + targetSSID + "...");
+      esdosNeedsRedraw = true;
+      if (systemMutex && xSemaphoreTakeRecursive(systemMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+        drawEsdos(); videodisplay.show();
+        xSemaphoreGiveRecursive(systemMutex);
+      }
       
+      WiFi.mode(WIFI_STA);
+      WiFi.disconnect(false);
+      vTaskDelay(pdMS_TO_TICKS(100));
       WiFi.begin(targetSSID.c_str(), targetPass.c_str());
+      
       int connected = 0;
       for (int i = 0; i < 20; i++) {
         if (WiFi.status() == WL_CONNECTED) { connected = 1; break; }
@@ -1386,19 +1789,19 @@ void handleEsdosInputKey(ParsedKey key) {
         wifiConnected = true;
         currentSSID = targetSSID;
         saveWiFiCredentials();
-        desktopMessage = "WiFi Baglandi: " + wifiSSID;
+        blinkStatusLED(EYU_LED_GREEN, 2, 100);
+        addEsdosOutput("TEBRIKLER! WiFi Baglandi. IP: " + WiFi.localIP().toString());
       } else {
         wifiConnected = false;
-        desktopMessage = "WiFi Hatasi: Baglanamadi!";
+        WiFi.disconnect(true);
+        addEsdosOutput("HATA: WiFi Baglantisi Basarisiz!");
       }
 
       vkbCallbackType = "";
       esdosCommand = ""; esdosCursorPos = 0;
-      showEsdos = false; currentApp = ""; desktopNeedsRedraw = true; staticBackgroundDrawn = false;
     } else if (key.isEscape) {
       vkbCallbackType = ""; esdosCommand = ""; esdosCursorPos = 0;
-      showEsdos = false; currentApp = ""; desktopNeedsRedraw = true; staticBackgroundDrawn = false;
-      desktopMessage = "WiFi iptal edildi.";
+      addEsdosOutput("WiFi girisi iptal edildi.");
     } else if (key.isBackspace) {
       if (esdosCursorPos > 0) {
         esdosCommand.remove(esdosCursorPos - 1, 1);

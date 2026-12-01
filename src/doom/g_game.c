@@ -284,6 +284,8 @@ static inline signed short fudgea(signed short b)
 }
 
 
+extern int usemouse;
+
 void G_BuildTiccmd(ticcmd_t* cmd)
 {
   boolean strafe;
@@ -297,7 +299,7 @@ void G_BuildTiccmd(ticcmd_t* cmd)
   memset(cmd,0,sizeof*cmd);
   cmd->consistancy = consistancy[consoleplayer][maketic%BACKUPTICS];
 
-  strafe = gamekeydown[key_strafe] || joybuttons[joybstrafe];
+  strafe = gamekeydown[key_strafe] || joybuttons[joybstrafe] || (usemouse && mousebstrafe >= 0 && mousebuttons[mousebstrafe]);
   //e6y: the "RUN" key inverts the autorun state
   speed = (gamekeydown[key_speed] || joybuttons[joybspeed] ? !autorun : autorun); // phares
 
@@ -453,7 +455,21 @@ void G_BuildTiccmd(ticcmd_t* cmd)
     }
 
   // mouse
+  if (usemouse) {
+    if (mousebfire >= 0 && mousebuttons[mousebfire])
+      cmd->buttons |= BT_ATTACK;
 
+    if (mousebforward >= 0 && mousebuttons[mousebforward])
+      forward += forwardmove[speed];
+
+    if (strafe)
+      side += mousex * 2;
+    else
+      cmd->angleturn -= (mousex * 16);
+
+    forward += mousey;
+    mousex = mousey = 0;
+  }
 
   if (forward > MAXPLMOVE)
     forward = MAXPLMOVE;

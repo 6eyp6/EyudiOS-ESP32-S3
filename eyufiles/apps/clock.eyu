@@ -1,0 +1,92 @@
+# ============================================================
+# EyudiOS / EyuScript - Turbo Siber Saat (Cyber Clock)
+# Dosya: /apps/clock.eyu
+# ============================================================
+
+CURSOR 0
+CLEAR
+
+cx = 200
+cy = 150
+t = 0
+
+LOG "=== EYUSCRIPT TURBO SIBER SAAT BASLATILDI ==="
+
+WHILE 1
+  CLEAR
+
+  # Sistem ekran ve zaman verilerini guncelle
+  GETSCREEN
+
+  # Animasyon acisini dondur
+  t = t + 1
+
+  # 1. IC SIBER HALKA (Neon Cyan & Magenta Dönen Dalga)
+  FOR i = 0 TO 350 STEP 10
+    rad = i * 0.01745329
+    
+    r1 = 115 + SIN(t * 0.08 + i * 0.04) * 14
+    x1 = cx + COS(rad) * r1
+    y1 = cy + SIN(rad) * r1
+    SETCOLOR 0 240 255
+    PIXEL x1 y1
+
+    r2 = 85 + COS(t * 0.1 - i * 0.03) * 10
+    x2 = cx + COS(rad) * r2
+    y2 = cy + SIN(rad) * r2
+    SETCOLOR 255 0 150
+    PIXEL x2 y2
+  NEXT i
+
+  # 2. DONEN YORUNGE PARCACIKLARI (Orbiters)
+  FOR k = 0 TO 3
+    angle = t * 0.05 + k * 1.57079
+    px = ROUND(cx + COS(angle) * 135)
+    py = ROUND(cy + SIN(angle) * 135)
+    SETCOLOR 255 220 0
+    RECT px - 2 py - 2 5 5
+  NEXT k
+
+  # 3. MERKEZI GLOW KUTUSU (Central Glass HUD)
+  SETCOLOR 10 15 32
+  RECT 90 90 220 120
+
+  SETCOLOR 0 255 220
+  DRAWRECT 88 88 224 124
+  DRAWRECT 86 86 228 128
+
+  # 4. EYU OS BASLIGI
+  SETCOLOR 255 200 0
+  SETCURSOR 20 9
+  PRINTLN "EYU OS"
+
+  # 5. DIJITAL SAAT
+  SETCOLOR 255 255 255
+  SETCURSOR 15 11
+  PRINT "{hour}"
+  PRINT ":"
+  PRINT "{min}"
+  PRINT ":"
+  PRINTLN "{sec}"
+
+  # 6. TARIH VE UPTIME
+  SETCOLOR 0 220 255
+  SETCURSOR 14 13
+  PRINT "TARIH: "
+  PRINTLN "{date_str}"
+
+  SETCOLOR 100 255 100
+  SETCURSOR 14 15
+  PRINT "UPTIME: "
+  PRINT "{uptime_result}"
+  PRINT "s"
+
+  SETCOLOR 255 0 150
+  SETCURSOR 28 15
+  PRINT "FPS: "
+  PRINTLN "{fps}"
+
+  # Ekrana Gonder ve 50 FPS Senkronizasyon
+  SHOW
+  WAIT 20
+WEND

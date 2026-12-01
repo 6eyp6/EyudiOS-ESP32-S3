@@ -83,8 +83,8 @@ PlatformIO veya kod derleme ile uğraşmadan EyudiOS'u yüklemek isterseniz:
 | | MISO (Data Out) | **GPIO 13** | SPI Master In Slave Out |
 | **CH375B Depolama (UART)** | CH375B TX $\rightarrow$ ESP RX | **GPIO 1** | USB Disk Dosya Okuma |
 | | CH375B RX $\leftarrow$ ESP TX | **GPIO 2** | USB Disk Dosya Yazma |
-| **USB Host Klavye/Mouse (Harici)** | Serial1 RX (ESP RX) | **GPIO 3** | Harici USB Host MCU (TX) Girişi (Leonardo RX:8, TX:7) |
-| | Serial1 TX (ESP TX) | **GPIO 46** | Harici USB Host MCU (RX) Çıkışı |
+| **USB Host Klavye/Mouse (Harici)** | Serial1 RX (ESP RX) | **GPIO 3** | Harici USB Host MCU (TX) Girişi (Leonardo TX1 / Pin 1) |
+| | Serial1 TX (ESP TX) | **GPIO 46** | Harici USB Host MCU (RX) Çıkışı (Leonardo RX1 / Pin 0) |
 | **USB Host Klavye/Mouse (Native)** | USB D- (Data -) | **GPIO 19** | ESP32-S3 Dahili USB Host Sinyali |
 | | USB D+ (Data +) | **GPIO 20** | ESP32-S3 Dahili USB Host Sinyali |
 | **Güç Yönetimi** | VBUS Enable | **GPIO 21** | USB Portuna 5V Güç Sağlama Anahtarı |
@@ -110,6 +110,7 @@ PlatformIO veya kod derleme ile uğraşmadan EyudiOS'u yüklemek isterseniz:
 
 Dil Seçimi: 🇹🇷 **Türkçe** | 🇬🇧 [English](README.md)
 
+- 📘 **[docs/tr/hardware_wiring.md](docs/tr/hardware_wiring.md)** ([EN](docs/hardware_wiring.md)) — **Adım Adım Donanım & Pin Bağlantı Rehberi** (Sadece SD + EyuMirror → 3-Bit/8-Bit VGA DAC → USB OTG → I2S Ses → Tam Genişletme).
 - 📖 [docs/tr/architecture.md](docs/tr/architecture.md) ([EN](docs/architecture.md)) — Çekirdek Mimarisi & Girdi Sürücüleri.
 - 🐚 [docs/tr/esdos_reference.md](docs/tr/esdos_reference.md) ([EN](docs/esdos_reference.md)) — EsDOS Kabuk Referansı.
 - 📜 [docs/tr/eyuscript_reference.md](docs/tr/eyuscript_reference.md) ([EN](docs/eyuscript_reference.md)) — EyuScript Dil Kılavuzu.

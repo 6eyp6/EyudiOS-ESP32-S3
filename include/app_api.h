@@ -3,9 +3,16 @@
 
 #include <Arduino.h>
 
+struct Window;
+struct ParsedKey;
+
 // ============================================================
-// EyudiOS ESP32-S3 Edition v2.0 — Unified Application API
+// EyudiOS ESP32-S3 Edition — External App / Plugin Hook API
 // ============================================================
+// Weak default implementations live in src/Desktop.cpp so the
+// core OS builds and runs cleanly with zero external modules.
+// Optional external modules override these symbols to register
+// desktop apps, input handlers, and background services.
 
 struct AppDescriptor {
     const char* id;          // Unique application identifier (e.g. "FileManager")
@@ -16,16 +23,19 @@ struct AppDescriptor {
     void (*launchFunc)();    // Application launcher callback function
 };
 
-// Plugin Hook Interfaces (Weak symbols allow seamless external application registration)
-#ifdef __cplusplus
-extern "C" {
-#endif
-
+// Desktop & Window Lifecycle Hooks
 void registerExternalApps();
 bool launchExternalApp(const String &appName);
+bool renderExternalApp(Window &win);
+void onExternalAppClose(const char *appName);
 
-#ifdef __cplusplus
-}
-#endif
+// Input & UI Interaction Hooks
+bool handleExternalAppEscape(const String &appName);
+bool handleExternalAppInputKey(const String &appName, ParsedKey pk);
+bool externalAppNeedsRedrawOnMouseMove();
+
+// System Service & Resource Hooks
+bool isExternalAppBlockingBluetooth();
+void startExternalAppServices();
 
 #endif // APP_API_H

@@ -15,10 +15,9 @@ void drawQRCodeVGA(int x, int y, const String &text, int pixelScale, uint16_t fg
     if (text.length() == 0) return;
 
     if (qrcodeData == nullptr) {
-        qrcodeData = (uint8_t*)heap_caps_malloc(1024, MALLOC_CAP_SPIRAM);
+        qrcodeData = (uint8_t*)heap_caps_malloc(1024, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
         if (qrcodeData == nullptr) {
-            static uint8_t fallbackBuf[1024];
-            qrcodeData = fallbackBuf;
+            qrcodeData = (uint8_t*)heap_caps_malloc(1024, MALLOC_CAP_8BIT);
         }
     }
 

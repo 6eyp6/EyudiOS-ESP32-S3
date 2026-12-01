@@ -1,10 +1,11 @@
 #include "Globals.h"
 #include <SD.h>
 #include <ArduinoJson.h>
+#include <esp_task_wdt.h>
 
 int SCREEN_WIDTH = DEFAULT_SCREEN_WIDTH;
 int SCREEN_HEIGHT = DEFAULT_SCREEN_HEIGHT;
-int currentResolutionIndex = 1; // 400x300 default
+int currentResolutionIndex = 2; // 400x300 default
 bool useDoubleBuffering = true;
 bool wifiServiceActive = true;
 bool btServiceActive = true;
@@ -15,7 +16,7 @@ Adafruit_NeoPixel statusLED(NEOPIXEL_COUNT, NEOPIXEL_PIN, NEO_GRB + NEO_KHZ800);
 SemaphoreHandle_t systemMutex = NULL;
 SemaphoreHandle_t sdMutex     = NULL;  // SD kart ve HTTP binary semaphore
 
-volatile int usb_mouse_dx = 0, usb_mouse_dy = 0;
+volatile int usb_mouse_dx = 0, usb_mouse_dy = 0, usb_mouse_wheel = 0;
 volatile bool usb_left_button = false, usb_right_button = false, usb_middle_button = false;
 volatile bool usb_keyboard_data_available = false;
 String usb_keyboard_buffer = "";
@@ -24,7 +25,7 @@ Window windows[MAX_WINDOWS];
 int windowCount = 0;
 int focusedWindowIndex = -1;
 
-DesktopItem desktopItems[16];
+DesktopItem desktopItems[36];
 int desktopItemCount = 0;
 int selectedDesktopIndex = 0;
 int firstDisplayedIndex = 0;
@@ -34,160 +35,6 @@ bool firstEntryToDesktop = true;
 String desktopMessage = "";
 bool scrollbarDragging = false;
 int scrollbarDragStartY = 0;
-
-// --- Eyudio System App ---
-bool showEyudio = false;
-int eyudioActiveTab = 0; // 0: Sohbet & Odalar, 1: Eşleşme (QR)
-bool eyudioFullscreenQR = false;
-String eyudioSelectedChatId = "notlarim";
-String eyudioReplyToPostId = "";
-String eyudioEditingPostId = "";
-String eyudioPeerIP = "";
-bool eyudioIsTransferring = false;
-int eyudioTransferProgress = 0;
-String eyudioTransferStatus = "";
-
-std::vector<EyudioRoom> eyudioRooms;
-int eyudioActiveRoomIndex = 0;
-
-void loadSessionRooms() {
-    eyudioRooms.clear();
-
-    // 1. Notlarim Room (Always available default room)
-    EyudioRoom notesRoom;
-    notesRoom.roomId = "notlarim";
-    notesRoom.roomName = "Notlarim";
-    notesRoom.roomType = "notes";
-    notesRoom.peerUid = "";
-    notesRoom.peerIp = "";
-    notesRoom.unreadCount = 0;
-    notesRoom.lastMessagePreview = "Kisisel Notlar";
-    notesRoom.lastTimestamp = 0;
-    eyudioRooms.push_back(notesRoom);
-
-    // 2. Load /eyudio/session.json from SD card if available
-    if (sdCardPresent && SD.exists("/eyudio/session.json")) {
-        File sf = SD.open("/eyudio/session.json", FILE_READ);
-        if (sf) {
-            size_t sz = sf.size();
-            if (sz > 0 && sz < 65536) {
-                char *buf = (char*)heap_caps_malloc(sz + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-                if (!buf) buf = (char*)malloc(sz + 1);
-                if (buf) {
-                    sf.read((uint8_t*)buf, sz);
-                    buf[sz] = '\0';
-
-                    JsonDocument doc;
-                    DeserializationError err = deserializeJson(doc, buf);
-                    if (!err && doc.is<JsonObject>()) {
-                        JsonObject obj = doc.as<JsonObject>();
-
-                        // Friends & Friend Profiles
-                        if (obj["friendProfiles"].is<JsonArray>()) {
-                            JsonArray farr = obj["friendProfiles"].as<JsonArray>();
-                            for (JsonObject fitem : farr) {
-                                String fuid = fitem["uid"].as<String>();
-                                if (fuid.length() == 0) fuid = fitem["maskedId"].as<String>();
-
-                                String fname = fitem["username"].as<String>();
-                                String fdisc = fitem["discriminator"].as<String>();
-                                if (fuid.length() > 0) {
-                                    if (fdisc.length() > 0 && fdisc != "[Erişim Kısıtlı]") {
-                                        fname += "#" + fdisc;
-                                    }
-                                    if (fname.length() == 0) fname = fuid;
-
-                                    bool exists = false;
-                                    for (const auto &r : eyudioRooms) {
-                                        if (r.roomId == fuid) { exists = true; break; }
-                                    }
-                                    if (!exists) {
-                                        EyudioRoom r;
-                                        r.roomId = fuid;
-                                        r.roomName = fname;
-                                        r.roomType = "private";
-                                        r.peerUid = fuid;
-                                        r.peerIp = "";
-                                        r.unreadCount = 0;
-                                        r.lastMessagePreview = "Ozel Sohbet";
-                                        r.lastTimestamp = 0;
-                                        eyudioRooms.push_back(r);
-                                    }
-                                }
-                            }
-                        } else if (obj["friends"].is<JsonArray>()) {
-                            JsonArray farr = obj["friends"].as<JsonArray>();
-                            for (JsonVariant fitem : farr) {
-                                String fuid = fitem.as<String>();
-                                if (fuid.length() > 0) {
-                                    bool exists = false;
-                                    for (const auto &r : eyudioRooms) {
-                                        if (r.roomId == fuid) { exists = true; break; }
-                                    }
-                                    if (!exists) {
-                                        EyudioRoom r;
-                                        r.roomId = fuid;
-                                        r.roomName = fuid;
-                                        r.roomType = "private";
-                                        r.peerUid = fuid;
-                                        r.peerIp = "";
-                                        r.unreadCount = 0;
-                                        r.lastMessagePreview = "Ozel Sohbet";
-                                        r.lastTimestamp = 0;
-                                        eyudioRooms.push_back(r);
-                                    }
-                                }
-                            }
-                        }
-
-                        // Group IDs & Group Names
-                        JsonObject gNames = obj["groupNames"].as<JsonObject>();
-                        if (obj["groupIds"].is<JsonArray>()) {
-                            JsonArray garr = obj["groupIds"].as<JsonArray>();
-                            for (JsonVariant gitem : garr) {
-                                String gid = gitem.as<String>();
-                                if (gid.length() > 0) {
-                                    String gname = gNames[gid].as<String>();
-                                    if (gname.length() == 0) gname = "Grup " + gid;
-
-                                    bool exists = false;
-                                    for (const auto &r : eyudioRooms) {
-                                        if (r.roomId == gid) { exists = true; break; }
-                                    }
-                                    if (!exists) {
-                                        EyudioRoom r;
-                                        r.roomId = gid;
-                                        r.roomName = gname;
-                                        r.roomType = "group";
-                                        r.peerUid = "";
-                                        r.peerIp = "";
-                                        r.unreadCount = 0;
-                                        r.lastMessagePreview = "Grup Sohbeti";
-                                        r.lastTimestamp = 0;
-                                        eyudioRooms.push_back(r);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if (heap_caps_get_allocated_size(buf) > 0) heap_caps_free(buf); else free(buf);
-                }
-            }
-            sf.close();
-        }
-    }
-
-    if (eyudioActiveRoomIndex < 0 || eyudioActiveRoomIndex >= (int)eyudioRooms.size()) {
-        eyudioActiveRoomIndex = 0;
-    }
-    if (!eyudioRooms.empty()) {
-        eyudioSelectedChatId = eyudioRooms[eyudioActiveRoomIndex].roomId;
-    } else {
-        eyudioSelectedChatId = "notlarim";
-    }
-}
-
-
 
 
 int mouseX = 160, mouseY = 120;
@@ -238,27 +85,116 @@ uint8_t knownBleMacs[3][6];
 int knownBleMacCount = 0;
 bool wifiConnected = false;
 bool ftpDebugMode = false; // Log modu kapali baslar
-bool debugMode = true;     // Derinlemesine Serial loglama anahtari (Varsayilan: ACİK)
+int logMode = 0;           // 0: Serial (Seri Ekran), 1: SD, 2: BOTH (Serial + SD)
+
+#include "UdpLogService.h"
+
+static void writeLogToSdFile(const char* str) {
+    if (!sdCardPresent || !bootComplete) return;
+    if (!sdMutex || xSemaphoreTake(sdMutex, pdMS_TO_TICKS(50)) != pdTRUE) return;
+    File lf = SD.open("/system_logs.txt", FILE_APPEND);
+    if (lf) {
+        lf.print(str);
+        lf.close();
+    }
+    xSemaphoreGive(sdMutex);
+}
+
+// ============================================================
+// === SİSTEM VE DONANIM BAŞLATMA KONTROL BAYRAKLARI ===
+// ============================================================
+bool enableSDCardInit       = true;  // SD Kart sürücüsünü açılışta otomatik başlatır
+bool enableWiFiAutoConnect  = true;  // Kayıtlı WiFi ağına açılışta otomatik bağlanır
+bool enableBluetoothHost    = false; // Bluetooth stack ve arkaplan görevlerini devre dışı bırakır (Varsayılan: false -> 45KB Dahili SRAM Tasarrufu!)
+bool btMemoryReleased       = false; // Bluetooth SRAM'den serbest bırakıldı mı
+bool enableGSODOnNoStorage  = false; // SD/USB yoksa GSOD mavi ekran uyarısı verir
+bool enableSramReports      = true; // SRAM bellek haritası döküm raporlama seçeneği
+
 bool wifiAutoConnect = true;
 bool btAutoConnect = true;
 String wifiSSID = "", wifiPassword = "";
 String currentSSID = "", currentPassword = "";
 
-void logDebug(const String &msg) {
-    if (debugMode) {
-        Serial.println(msg);
+static const size_t LOG_BUFFER_SIZE = 64 * 1024; // 64 KB PSRAM Ring Buffer
+static char* psramLogBuffer = nullptr;
+static size_t logHead = 0;
+static size_t logTail = 0;
+static bool logBufferFull = false;
+
+static void initPsramLogBuffer() {
+    if (!psramLogBuffer) {
+        psramLogBuffer = (char*)heap_caps_malloc(LOG_BUFFER_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!psramLogBuffer) psramLogBuffer = (char*)malloc(LOG_BUFFER_SIZE);
+        logHead = 0;
+        logTail = 0;
+        logBufferFull = false;
     }
 }
 
-void logDebugf(const char *fmt, ...) {
-    if (debugMode) {
-        char buf[256];
-        va_list args;
-        va_start(args, fmt);
-        vsnprintf(buf, sizeof(buf), fmt, args);
-        va_end(args);
-        Serial.print(buf);
+void appendToPsramLogBuffer(const char* str, size_t len) {
+    initPsramLogBuffer();
+    if (!psramLogBuffer || len == 0) return;
+
+    for (size_t i = 0; i < len; i++) {
+        psramLogBuffer[logHead] = str[i];
+        logHead = (logHead + 1) % LOG_BUFFER_SIZE;
+        if (logBufferFull) {
+            logTail = (logTail + 1) % LOG_BUFFER_SIZE;
+        }
+        if (logHead == logTail) {
+            logBufferFull = true;
+        }
     }
+}
+
+String getPsramLogsFormatted() {
+    initPsramLogBuffer();
+    if (!psramLogBuffer) return "";
+    String result = "";
+    size_t count = logBufferFull ? LOG_BUFFER_SIZE : logHead;
+    result.reserve(count + 1);
+
+    if (logBufferFull) {
+        for (size_t i = logTail; i < LOG_BUFFER_SIZE; i++) result += psramLogBuffer[i];
+        for (size_t i = 0; i < logHead; i++) result += psramLogBuffer[i];
+    } else {
+        for (size_t i = 0; i < logHead; i++) result += psramLogBuffer[i];
+    }
+    return result;
+}
+
+
+
+void logDebug(const String &msg) {
+    String logLine = msg + "\n";
+    appendToPsramLogBuffer(logLine.c_str(), logLine.length());
+    if (logMode == 1 || logMode == 2) writeLogToSdFile(logLine.c_str());
+
+    if (ftpDebugMode) {
+        addEsdosOutput(msg);
+    }
+    Serial.println(msg);
+}
+
+void logDebugf(const char *fmt, ...) {
+    char buf[512];
+    va_list args;
+    va_start(args, fmt);
+    int len = vsnprintf(buf, sizeof(buf), fmt, args);
+    va_end(args);
+
+    if (len > 0) {
+        appendToPsramLogBuffer(buf, (size_t)len);
+        if (logMode == 1 || logMode == 2) writeLogToSdFile(buf);
+
+        if (ftpDebugMode) {
+            String sMsg = String(buf);
+            sMsg.trim();
+            if (sMsg.length() > 0) addEsdosOutput(sMsg);
+        }
+    }
+
+    Serial.print(buf);
 }
 
 bool showVirtualKeyboard = false;
@@ -313,9 +249,13 @@ volatile bool keyEventAvailable = false;
 uint8_t* wallpaperBuffer = nullptr;
 bool wallpaperBufferLoaded = false;
 volatile bool bmpPreviewActive = false;
+volatile bool viewerExitRequested = false;
+volatile bool viewerPauseToggleRequested = false;
 volatile bool systemInErrorState = false;
 String gsodTitle = "";
 String gsodMessage = "";
+String gsodCodeLine = "";
+int gsodErrorLineNum = 0;
 volatile bool gsodPending = false;
 
 // ── Input Driver Handshake ──────────────────────────────────
@@ -381,7 +321,7 @@ bool vmShowFps = false;
 bool showEsdos = false;
 String esdosCommand = "";
 int esdosCursorPos = 0;
-String esdosOutput[15];
+String esdosOutput[MAX_ESDOS_OUTPUT];
 int esdosOutputCount = 0;
 String esdosCurrentPath = "/";
 int esdosHistoryIndex = 0;
@@ -424,6 +364,7 @@ int eyuditorFirstVisibleRow = 0;
 bool eyuditorNeedsRedraw = false;
 bool eyuditorSaveAsActive = false;
 char eyuSaveAsName[EYU_MAX_COLS + 1];
+bool eyuditorWordWrap = true;
 
 VirtualKeyboardCallback vkbCallback = NULL;
 String vkbTitle = "";
@@ -433,14 +374,16 @@ String vkbCallbackType = "";
 String vkbCallbackParam = "";
 
 // --- EyuMarket ---
-String marketScripts[30];
-String marketDescs[30];
-String marketUrls[30];
-String marketFiles[30];
+String* marketScripts = nullptr;
+String* marketDescs = nullptr;
+String* marketUrls = nullptr;
+String* marketFiles = nullptr;
+String* marketTypes = nullptr;
 int marketScriptCount = 0;
 int marketHoverIdx = -1;
 int marketSelection = 0;
 int marketScrollOffset = 0;
+int marketActiveTab = 0;
 
 // --- Task Handles ---
 TaskHandle_t scriptTaskHandle     = NULL;
@@ -504,60 +447,139 @@ uint16_t themeColorBG = 0, themeColorPanel = 0, themeColorAccent = 0, themeColor
 
 int buzzerPin = 18; // Default pin (Audio PDM Pin)
 
+int sdMode = 1; // 0: SPI, 1: SDMMC 1-Bit (Varsayılan öncelik), 2: SDMMC 4-Bit
+uint32_t sdFrequency = 20000000; // 20 MHz kararlı çalışma frekansı
+int vgaBitMode = 8;
+int audioPin = AUDIO_PDM_PIN;
+bool mirrorAutoStart = false; // EyuMirror açılışta otomatik başlasın mı
+bool mirrorAutoStartUart = false;
+bool mirrorAutoStartTcp = false;
+uint16_t mirrorTcpPort = 8092;
+
+int sdPinCS = SD_CS;
+int sdPinSCK = SD_SCK;
+int sdPinMOSI = SD_MOSI;
+int sdPinMISO = SD_MISO;
+int sdPinD1 = SD_D1;
+int sdPinD2 = SD_D2;
+
+int vgaRedPins[3] = {4, 38, 39};
+int vgaGreenPins[3] = {5, 40, 41};
+int vgaBluePins[2] = {6, 42};
+int vgaHSyncPin = 7;
+int vgaVSyncPin = 15;
+
 void saveSettings() {
   EEPROM.write(410, buzzerPin);
   EEPROM.commit();
 
-  if (sdCardPresent || usbPresent) {
-    JsonDocument doc;
-    
-    JsonObject wifi = doc["wifi"].to<JsonObject>();
-    wifi["ssid"] = wifiSSID;
-    wifi["password"] = wifiPassword;
-    wifi["auto_connect"] = wifiAutoConnect;
-    
-    JsonObject bt = doc["bluetooth"].to<JsonObject>();
-    bt["auto_connect"] = btAutoConnect;
-    
-    JsonArray btMacs = bt["known_devices"].to<JsonArray>();
-    for (int i = 0; i < 3; i++) {
-      bool valid = false;
-      for (int j = 0; j < 6; j++) {
-        if (knownBleMacs[i][j] != 0xFF && knownBleMacs[i][j] != 0x00) {
-          valid = true;
-          break;
-        }
-      }
-      if (valid) {
-        char macStr[18];
-        snprintf(macStr, sizeof(macStr), "%02X:%02X:%02X:%02X:%02X:%02X",
-                 knownBleMacs[i][0], knownBleMacs[i][1], knownBleMacs[i][2],
-                 knownBleMacs[i][3], knownBleMacs[i][4], knownBleMacs[i][5]);
-        btMacs.add(macStr);
+  JsonDocument doc;
+  
+  JsonObject wifi = doc["wifi"].to<JsonObject>();
+  wifi["ssid"] = wifiSSID;
+  wifi["password"] = wifiPassword;
+  wifi["auto_connect"] = wifiAutoConnect;
+  
+  JsonObject bt = doc["bluetooth"].to<JsonObject>();
+  bt["auto_connect"] = btAutoConnect;
+  
+  JsonArray btMacs = bt["known_devices"].to<JsonArray>();
+  for (int i = 0; i < 3; i++) {
+    bool valid = false;
+    for (int j = 0; j < 6; j++) {
+      if (knownBleMacs[i][j] != 0xFF && knownBleMacs[i][j] != 0x00) {
+        valid = true;
+        break;
       }
     }
-    
-    JsonObject theme = doc["theme"].to<JsonObject>();
-    theme["current"] = currentTheme;
-    theme["wallpaper_mode"] = wallpaperMode;
-    theme["grid_mode"] = desktopGridMode;
-    
-    JsonObject input = doc["input"].to<JsonObject>();
-    input["driver"] = currentInputDriver;
-    input["analog_mode"] = analogStickPreference;
-    
-    JsonObject sys = doc["system"].to<JsonObject>();
-    sys["debug_mode"] = debugMode;
-    
+    if (valid) {
+      char macStr[18];
+      snprintf(macStr, sizeof(macStr), "%02X:%02X:%02X:%02X:%02X:%02X",
+               knownBleMacs[i][0], knownBleMacs[i][1], knownBleMacs[i][2],
+               knownBleMacs[i][3], knownBleMacs[i][4], knownBleMacs[i][5]);
+      btMacs.add(macStr);
+    }
+  }
+  
+  JsonObject theme = doc["theme"].to<JsonObject>();
+  theme["current"] = currentTheme;
+  theme["wallpaper_mode"] = wallpaperMode;
+  theme["grid_mode"] = desktopGridMode;
+  
+  JsonObject input = doc["input"].to<JsonObject>();
+  input["driver"] = currentInputDriver;
+  input["analog_mode"] = analogStickPreference;
+  
+  JsonObject sys = doc["system"].to<JsonObject>();
+  sys["debug_mode"] = debugMode;
+  sys["log_mode"] = logMode;
+
+  JsonObject eyuScr = doc["eyuscript"].to<JsonObject>();
+  eyuScr["verbose_debug"] = vmDebugActive;
+
+  JsonObject eyuEdit = doc["eyuditor"].to<JsonObject>();
+  eyuEdit["word_wrap"] = eyuditorWordWrap;
+
+  JsonObject storage = doc["storage"].to<JsonObject>();
+  if (sdMode == 1) storage["sd_mode"] = "sdmmc1";
+  else if (sdMode == 2) storage["sd_mode"] = "sdmmc4";
+  else storage["sd_mode"] = "spi";
+  storage["frequency_khz"] = sdFrequency / 1000;
+  storage["pin_cs"] = sdPinCS;
+  storage["pin_mosi"] = sdPinMOSI;
+  storage["pin_sck"] = sdPinSCK;
+  storage["pin_miso"] = sdPinMISO;
+  storage["pin_d1"] = sdPinD1;
+  storage["pin_d2"] = sdPinD2;
+
+  JsonObject vgaConf = doc["vga"].to<JsonObject>();
+  vgaConf["bit_mode"] = vgaBitMode;
+  vgaConf["resolution_index"] = currentResolutionIndex;
+  vgaConf["hsync_pin"] = vgaHSyncPin;
+  vgaConf["vsync_pin"] = vgaVSyncPin;
+  JsonArray rArr = vgaConf["red_pins"].to<JsonArray>();
+  rArr.add(vgaRedPins[0]); rArr.add(vgaRedPins[1]); rArr.add(vgaRedPins[2]);
+  JsonArray gArr = vgaConf["green_pins"].to<JsonArray>();
+  gArr.add(vgaGreenPins[0]); gArr.add(vgaGreenPins[1]); gArr.add(vgaGreenPins[2]);
+  JsonArray bArr = vgaConf["blue_pins"].to<JsonArray>();
+  bArr.add(vgaBluePins[0]); bArr.add(vgaBluePins[1]);
+
+  JsonObject audioConf = doc["audio"].to<JsonObject>();
+  audioConf["pin"] = audioPin;
+  
+  JsonObject mirrorConf = doc["mirror"].to<JsonObject>();
+  mirrorConf["auto_start"] = mirrorAutoStartUart || mirrorAutoStartTcp;
+  mirrorConf["auto_start_uart"] = mirrorAutoStartUart;
+  mirrorConf["auto_start_tcp"] = mirrorAutoStartTcp;
+  mirrorConf["tcp_port"] = mirrorTcpPort;
+  
+  JsonObject logsConf = doc["logs"].to<JsonObject>();
+  logsConf["eyuscript"] = logEyuscriptActive;
+  logsConf["bluetooth"] = logBtActive;
+  logsConf["wifi"] = logWifiActive;
+  logsConf["sd"] = logSdActive;
+  logsConf["vga"] = logVgaActive;
+  logsConf["boot"] = logBootActive;
+  logsConf["gui"] = logGuiActive;
+  logsConf["ftp"] = logFtpActive;
+  logsConf["net"] = logNetActive;
+  logsConf["doom"] = logDoomActive;
+  logsConf["audio"] = logAudioActive;
+  logsConf["ch375"] = logCh375Active;
+  logsConf["mutex"] = logMutexActive;
+  logsConf["input"] = logInputActive;
+  logsConf["system"] = logSystemActive;
+
+  if (sdCardPresent || SD.exists("/")) {
     File file = SD.open("/settings.json", "w");
     if (file) {
       String jsonStr;
-      serializeJson(doc, jsonStr);
+      serializeJsonPretty(doc, jsonStr);
       file.write((const uint8_t*)jsonStr.c_str(), jsonStr.length());
       file.close();
-      Serial.println("[SETTINGS] JSON saved successfully.");
+      logCat(LOG_SYS, "[SETTINGS] JSON saved successfully.");
     } else {
-      Serial.println("[SETTINGS] Failed to open /settings.json for writing!");
+      logCat(LOG_SYS, "[SETTINGS] Failed to open /settings.json for writing!");
     }
   }
 }
@@ -567,6 +589,7 @@ void loadSettings() {
   if (val != 0xFF && val < 49) buzzerPin = val;
 
   if (sdCardPresent || usbPresent) {
+    bool gotMutex = (sdMutex && xSemaphoreTake(sdMutex, pdMS_TO_TICKS(1000)) == pdTRUE);
     if (SD.exists("/settings.json")) {
       File file = SD.open("/settings.json", "r");
       if (file) {
@@ -575,6 +598,7 @@ void loadSettings() {
         file.read((uint8_t*)buf.get(), size);
         buf[size] = '\0';
         file.close();
+        if (gotMutex) xSemaphoreGive(sdMutex);
         
         JsonDocument doc;
         DeserializationError error = deserializeJson(doc, buf.get());
@@ -627,14 +651,123 @@ void loadSettings() {
             if (doc["system"]["debug_mode"]) {
               debugMode = doc["system"]["debug_mode"].as<bool>();
             }
+            if (doc["system"]["log_mode"]) {
+              logMode = 0; // Force Serial only to prevent SD file lockup during UI rendering
+            }
           }
-          Serial.println("[SETTINGS] JSON loaded successfully.");
+
+          if (doc["eyuscript"]) {
+            if (doc["eyuscript"]["verbose_debug"]) {
+              vmDebugActive = doc["eyuscript"]["verbose_debug"].as<bool>();
+            }
+          }
+
+          if (doc["eyuditor"]) {
+            if (doc["eyuditor"]["word_wrap"]) {
+              eyuditorWordWrap = doc["eyuditor"]["word_wrap"].as<bool>();
+            }
+          }
+
+          if (doc["logs"]) {
+            JsonObject logsObj = doc["logs"].as<JsonObject>();
+            if (logsObj["eyuscript"].is<bool>()) logEyuscriptActive = logsObj["eyuscript"].as<bool>();
+            if (logsObj["bluetooth"].is<bool>()) logBtActive = logsObj["bluetooth"].as<bool>();
+            if (logsObj["wifi"].is<bool>()) logWifiActive = logsObj["wifi"].as<bool>();
+            if (logsObj["sd"].is<bool>()) logSdActive = logsObj["sd"].as<bool>();
+            if (logsObj["vga"].is<bool>()) logVgaActive = logsObj["vga"].as<bool>();
+            if (logsObj["boot"].is<bool>()) logBootActive = logsObj["boot"].as<bool>();
+            if (logsObj["gui"].is<bool>()) logGuiActive = logsObj["gui"].as<bool>();
+            if (logsObj["ftp"].is<bool>()) logFtpActive = logsObj["ftp"].as<bool>();
+            if (logsObj["net"].is<bool>()) logNetActive = logsObj["net"].as<bool>();
+            if (logsObj["doom"].is<bool>()) logDoomActive = logsObj["doom"].as<bool>();
+            if (logsObj["audio"].is<bool>()) logAudioActive = logsObj["audio"].as<bool>();
+            if (logsObj["ch375"].is<bool>()) logCh375Active = logsObj["ch375"].as<bool>();
+            if (logsObj["mutex"].is<bool>()) logMutexActive = logsObj["mutex"].as<bool>();
+            if (logsObj["input"].is<bool>()) logInputActive = logsObj["input"].as<bool>();
+            if (logsObj["system"].is<bool>()) logSystemActive = logsObj["system"].as<bool>();
+          }
+
+          if (doc["storage"]) {
+            String modeStr = doc["storage"]["sd_mode"].as<String>();
+            if (modeStr == "sdmmc1") sdMode = 1;
+            else if (modeStr == "sdmmc4") sdMode = 2;
+            else sdMode = 0;
+
+            if (doc["storage"]["frequency_khz"]) {
+              uint32_t fKhz = doc["storage"]["frequency_khz"].as<uint32_t>();
+              if (fKhz > 0) sdFrequency = fKhz * 1000;
+            }
+            if (doc["storage"]["pin_cs"]) sdPinCS = doc["storage"]["pin_cs"].as<int>();
+            if (doc["storage"]["pin_mosi"]) sdPinMOSI = doc["storage"]["pin_mosi"].as<int>();
+            if (doc["storage"]["pin_sck"]) sdPinSCK = doc["storage"]["pin_sck"].as<int>();
+            if (doc["storage"]["pin_miso"]) sdPinMISO = doc["storage"]["pin_miso"].as<int>();
+            if (doc["storage"]["pin_d1"]) sdPinD1 = doc["storage"]["pin_d1"].as<int>();
+            if (doc["storage"]["pin_d2"]) sdPinD2 = doc["storage"]["pin_d2"].as<int>();
+          }
+
+          if (doc["vga"]) {
+            if (doc["vga"]["bit_mode"]) vgaBitMode = doc["vga"]["bit_mode"].as<int>();
+            if (doc["vga"]["resolution_index"]) currentResolutionIndex = doc["vga"]["resolution_index"].as<int>();
+            if (doc["vga"]["hsync_pin"]) vgaHSyncPin = doc["vga"]["hsync_pin"].as<int>();
+            if (doc["vga"]["vsync_pin"]) vgaVSyncPin = doc["vga"]["vsync_pin"].as<int>();
+            
+            if (doc["vga"]["red_pins"]) {
+              JsonArray rArr = doc["vga"]["red_pins"].as<JsonArray>();
+              if (rArr.size() >= 3) {
+                vgaRedPins[0] = rArr[0].as<int>();
+                vgaRedPins[1] = rArr[1].as<int>();
+                vgaRedPins[2] = rArr[2].as<int>();
+              }
+            }
+            if (doc["vga"]["green_pins"]) {
+              JsonArray gArr = doc["vga"]["green_pins"].as<JsonArray>();
+              if (gArr.size() >= 3) {
+                vgaGreenPins[0] = gArr[0].as<int>();
+                vgaGreenPins[1] = gArr[1].as<int>();
+                vgaGreenPins[2] = gArr[2].as<int>();
+              }
+            }
+            if (doc["vga"]["blue_pins"]) {
+              JsonArray bArr = doc["vga"]["blue_pins"].as<JsonArray>();
+              if (bArr.size() >= 2) {
+                vgaBluePins[0] = bArr[0].as<int>();
+                vgaBluePins[1] = bArr[1].as<int>();
+              }
+            }
+          }
+
+          if (doc["audio"]) {
+            if (doc["audio"]["pin"]) audioPin = doc["audio"]["pin"].as<int>();
+          }
+
+          if (doc["mirror"]) {
+            if (doc["mirror"]["auto_start"].is<bool>()) {
+              mirrorAutoStart = doc["mirror"]["auto_start"].as<bool>();
+              mirrorAutoStartUart = mirrorAutoStart;
+            }
+            if (doc["mirror"]["auto_start_uart"].is<bool>()) {
+              mirrorAutoStartUart = doc["mirror"]["auto_start_uart"].as<bool>();
+            }
+            if (doc["mirror"]["auto_start_tcp"].is<bool>()) {
+              mirrorAutoStartTcp = doc["mirror"]["auto_start_tcp"].as<bool>();
+            }
+            if (doc["mirror"]["tcp_port"].is<uint16_t>()) {
+              mirrorTcpPort = doc["mirror"]["tcp_port"].as<uint16_t>();
+            }
+            mirrorAutoStart = mirrorAutoStartUart || mirrorAutoStartTcp;
+          }
+
+          static bool settingsLogged = false;
+          if (!settingsLogged) {
+            logCat(LOG_SYS, "[SETTINGS] JSON loaded successfully.");
+            settingsLogged = true;
+          }
         } else {
-          Serial.println("[SETTINGS] JSON parse error, using defaults.");
+          logCat(LOG_SYS, "[SETTINGS] JSON parse error, using defaults.");
         }
       }
     } else {
-      Serial.println("[SETTINGS] /settings.json not found. Creating default.");
+      logCat(LOG_SYS, "[SETTINGS] /settings.json not found. Creating default.");
       saveSettings();
     }
   }
@@ -663,22 +796,67 @@ void toggleSystemLogs() {
 }
 
 void drawSystemLogs() {
-  // Stub for linker
+  if (!showSystemLogs) return;
+
+  int winX = 30;
+  int winY = 30;
+  int winW = 340;
+  int winH = 220;
+
+  // Header & Shadow
+  videodisplay.fillRect(winX + 4, winY + 4, winW, winH, EYU_RGB565(10, 10, 10));
+  videodisplay.fillRect(winX, winY, winW, winH, themeColorPanel);
+  videodisplay.drawRect(winX, winY, winW, winH, themeColorAccent);
+
+  // Title Bar
+  videodisplay.fillRect(winX, winY, winW, 22, themeColorAccent);
+  videodisplay.setTextSize(1);
+  videodisplay.setTextColor(EYU_RGB565(0, 0, 0));
+  videodisplay.setCursor(winX + 8, winY + 6);
+  videodisplay.print("System Log Viewer");
+
+  // Close button (X)
+  videodisplay.fillRect(winX + winW - 20, winY + 2, 18, 18, EYU_RGB565(200, 40, 40));
+  videodisplay.setTextColor(EYU_RGB565(255, 255, 255));
+  videodisplay.setCursor(winX + winW - 14, winY + 6);
+  videodisplay.print("X");
+
+  // Log Content Box
+  int logBoxX = winX + 8;
+  int logBoxY = winY + 28;
+  int logBoxW = winW - 16;
+  int logBoxH = winH - 36;
+  videodisplay.fillRect(logBoxX, logBoxY, logBoxW, logBoxH, EYU_RGB565(15, 20, 25));
+  videodisplay.drawRect(logBoxX, logBoxY, logBoxW, logBoxH, themeColorGrey);
+
+  // Display logs
+  videodisplay.setTextColor(EYU_RGB565(0, 255, 150));
+  int startY = logBoxY + 6;
+  int maxVisibleLines = 10;
+  int startIdx = (systemLogCount > maxVisibleLines) ? (systemLogCount - maxVisibleLines) : 0;
+
+  for (int i = startIdx; i < systemLogCount; i++) {
+    videodisplay.setCursor(logBoxX + 6, startY);
+    String line = systemLogs[i];
+    if (line.length() > 42) line = line.substring(0, 42);
+    videodisplay.print(line.c_str());
+    startY += 18;
+  }
 }
 
 #include <new>
 void allocatePSRAMGlobals() {
-    Serial.println("[SYSTEM] Allocating EyuScript global variables in PSRAM...");
+    logCat(LOG_SYS, "Allocating EyuScript global variables in PSRAM...");
     
-    // Allocate and construct scriptVariables in internal DRAM (SRAM) to avoid PSRAM String alignment deadlocks
-    ScriptValue* vars = (ScriptValue*)heap_caps_malloc(MAX_SCRIPT_VARS * sizeof(ScriptValue), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    // Allocate and construct scriptVariables in PSRAM
+    ScriptValue* vars = (ScriptValue*)heap_caps_malloc(MAX_SCRIPT_VARS * sizeof(ScriptValue), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     for (int i = 0; i < MAX_SCRIPT_VARS; i++) {
         new (&vars[i]) ScriptValue();
     }
     scriptVariables = vars;
     
-    // Allocate and construct scriptVarNames in internal DRAM (SRAM)
-    String* names = (String*)heap_caps_malloc(MAX_SCRIPT_VARS * sizeof(String), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    // Allocate and construct scriptVarNames in PSRAM
+    String* names = (String*)heap_caps_malloc(MAX_SCRIPT_VARS * sizeof(String), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     for (int i = 0; i < MAX_SCRIPT_VARS; i++) {
         new (&names[i]) String();
     }
@@ -718,10 +896,25 @@ void allocatePSRAMGlobals() {
     }
     vmPsramRegs = regs;
 
-    Serial.printf("[SYSTEM] PSRAM Globals Allocation:\n");
-    Serial.printf("  - scriptVariables: %p\n", scriptVariables);
-    Serial.printf("  - scriptVarNames: %p\n", scriptVarNames);
-    Serial.printf("  - scriptArrays: %p\n", scriptArrays);
-    Serial.printf("  - vmPsramRegs: %p\n", vmPsramRegs);
-    Serial.println("[SYSTEM] PSRAM Globals allocation complete.");
+    // Allocate and construct EyuMarket String arrays in PSRAM
+    String* mScripts = (String*)heap_caps_malloc(MAX_MARKET_ITEMS * sizeof(String), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    String* mDescs   = (String*)heap_caps_malloc(MAX_MARKET_ITEMS * sizeof(String), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    String* mUrls    = (String*)heap_caps_malloc(MAX_MARKET_ITEMS * sizeof(String), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    String* mFiles   = (String*)heap_caps_malloc(MAX_MARKET_ITEMS * sizeof(String), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    String* mTypes   = (String*)heap_caps_malloc(MAX_MARKET_ITEMS * sizeof(String), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    for (int i = 0; i < MAX_MARKET_ITEMS; i++) {
+        new (&mScripts[i]) String();
+        new (&mDescs[i]) String();
+        new (&mUrls[i]) String();
+        new (&mFiles[i]) String();
+        new (&mTypes[i]) String();
+    }
+    marketScripts = mScripts;
+    marketDescs   = mDescs;
+    marketUrls    = mUrls;
+    marketFiles   = mFiles;
+    marketTypes   = mTypes;
+
+    logCat(LOG_SYS, "PSRAM Globals Allocation Complete.");
 }
+

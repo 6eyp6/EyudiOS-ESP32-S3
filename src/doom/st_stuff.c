@@ -300,7 +300,7 @@ static patchnum_t shortnum[10];
 static patchnum_t keys[NUMCARDS+3];
 
 // face status patches
-static patchnum_t faces[ST_NUMFACES];
+EXT_RAM_BSS_ATTR static patchnum_t faces[ST_NUMFACES];
 
 // face background
 static patchnum_t faceback; // CPhipps - single background, translated for different players

@@ -228,22 +228,25 @@ void I_Read(int ifd, void* vbuf, size_t sz) {
 }
 
 void *I_Mmap(void *addr, size_t length, int prot, int flags, int ifd, off_t offset) {
-    // 1. WATCHDOG BESLEME DOKUNUSU (CPU 0 kilitlenmesin diye FreeRTOS'a nefes aldiriyoruz)
+    // Watchdog feeding to yield FreeRTOS tick on Core 0
     vTaskDelay(1 / portTICK_PERIOD_MS);
 
     void* buf = heap_caps_malloc(length, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!buf) {
-        lprintf(LO_INFO, "I_Mmap: Out of memory trying to allocate %d bytes in PSRAM\n", (int)length);
-        return NULL;
+        buf = heap_caps_malloc(length, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    }
+    if (!buf) {
+        buf = malloc(length);
+    }
+    if (!buf) {
+        lprintf(LO_INFO, "I_Mmap: Out of memory for %d bytes!\n", (int)length);
+        return NULL; // Return NULL safely instead of corrupting shared static memory
     }
 
     long cur = doom_lseek(ifd, 0, SEEK_CUR);
     doom_lseek(ifd, offset, SEEK_SET);
     int readBytes = doom_read(ifd, buf, length);
     doom_lseek(ifd, cur, SEEK_SET);
-
-    // Seri portu kilitledigi ve WDT tetikledigi icin mmap logunu kapatiyoruz
-    // lprintf(LO_INFO, "I_Mmap: fd %d, offset %ld, requested %d, read %d bytes\n", ifd, (long)offset, (int)length, readBytes);
 
     if (readBytes < length && readBytes >= 0) {
         memset((char*)buf + readBytes, 0, length - readBytes);
