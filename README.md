@@ -1,124 +1,111 @@
 <div align="center">
 
-# 🚀 EyudiOS ESP32-S3 Edition v2.0
+# 🚀 EyudiOS ESP32-S3 Edition
 
-### Advanced Dual-Core Operating System & Interpreted Scripting Runtime for ESP32-S3
+### A Dual-Core Desktop Operating System, 256-Color VGA Engine & Bytecode Scripting Environment for ESP32-S3
 
 [![Lang English](https://img.shields.io/badge/Lang-English-blue.svg)](README.md)
 [![Lang Türkçe](https://img.shields.io/badge/Lang-T%C3%BCrk%C3%A7e-red.svg)](README_TR.md)
-[![EyudiOS Flasher](https://img.shields.io/badge/Web%20Flasher-EyudiOS%20Flasher-purple.svg)](https://github.com/6eyp6/EyudiOS-Flasher)
-[![License: GPL v3 with Linking Exception](https://img.shields.io/badge/License-GPLv3%20with%20Linking%20Exception-green.svg)](LICENSE)
-[![PlatformIO](https://img.shields.io/badge/PlatformIO-ESP32--S3-orange.svg)](https://platformio.org/)
-[![Framework](https://img.shields.io/badge/Framework-Arduino%20%2F%20FreeRTOS-teal.svg)](https://www.espressif.com/)
+[![Web Flasher](https://img.shields.io/badge/Web%20Flasher-EyudiOS%20Flasher-purple.svg)](https://github.com/6eyp6/EyudiOS-Flasher)
+[![License: GPL v3 with Linking Exception](https://img.shields.io/badge/License-GPLv3%20with%20Linking%20Exception-teal.svg)](LICENSE)
 
----
+*Turn an ESP32-S3 board into a standalone 256-color VGA computer — or explore the entire desktop in 5 minutes using just a MicroSD module and your PC via **EyuMirror**!*
 
 </div>
 
-**EyudiOS ESP32-S3 Edition v2.0** is an open-source advanced operating system kernel created by **Eyüp SAĞLAM (Eyudio)**. Designed to run on the ESP32-S3 microcontroller, it features dual-core FreeRTOS task scheduling, direct 400x300 VGA display output, multi-layer input drivers, the `EsDOS` command shell, the `EyuScript Turbo v3` scripting engine, and a modular application registry (`AppRegistry`).
+---
 
-> ⚡ **Fast Installation without Compiling:** You can flash pre-compiled EyudiOS firmware binaries using the official [EyudiOS Flasher](https://github.com/6eyp6/EyudiOS-Flasher) tool!
+## ✨ What Is EyudiOS?
+
+**EyudiOS** is an open-source, dual-core FreeRTOS operating system built for the ESP32-S3 microcontroller by **Eyüp SAĞLAM (Eyudio)**. Instead of a single-purpose firmware demo, it boots into a complete graphical desktop with movable windows, a hardware-accelerated VGA renderer, a dual-core bytecode scripting engine, built-in retro gaming, web browsing, multimedia playback, and wireless/USB PC screen mirroring.
+
+> [!TIP]
+> **No VGA Monitor or Resistors Yet? Try Everything in 5 Minutes!**  
+> All you need is an ESP32-S3 (`N8R8` or `N16R8`) and **1× MicroSD card module (6 wires, 0 resistors)**. Flash the firmware, double-click [`eyu_mirror_app.bat`](eyu_mirror_app.bat) on Windows (auto-installs `PyQt5` & `pyserial`), and control the live EyudiOS desktop from your PC screen using your own mouse and keyboard over **USB Serial (2 Mbps)** or **Wi-Fi TCP (`Port 8092`)**.  
+> 👉 See **[Step-by-Step Hardware & Wiring Handbook — Stage 1](docs/hardware_wiring.md)**.
 
 ---
 
-## 🌟 Key Features (v2.0)
+## 📸 Screenshots
 
-- 🖥️ **VGA & Display Engine:** Bitluni VGA integration providing 400x300 double-buffered graphics interface.
-- ⌨️ **Multi-Layer Input Architecture:**
-  - **Native USB OTG Host:** Direct USB HID Keyboard & Mouse via USB D+/D- pins.
-  - **CH375 / Coprocessor USB Host (UART):** Hardware Keyboard, Mouse, PS2/3/4 & Xbox controller support via Arduino coprocessor (GPIO 3/46).
-  - **NimBLE Bluetooth (BLE):** Wireless BLE Gamepads and keyboard input.
-  - **Graphical Virtual Keyboard (VKB):** On-screen mouse/touch driven interactive keyboard.
-  - **GPIO ISR Bridge:** FreeRTOS ISR hardware button handling.
-- ⚡ **Dual-Core Concurrency (FreeRTOS):**
-  - **Core 1:** Foreground UI, windowing system, desktop render loop, and foreground script execution.
-  - **Core 0:** Background script tasks (`bgScriptTask[0..2]`), FreeRTOS IPC message queues, and non-blocking I/O.
-- 🧩 **Clean Plugin Architecture (`AppRegistry`):**
-  - System apps (`FileManager`, `Eyuditor`, `EsDOS`, `Doom`, `Settings`, etc.) register via a unified `AppDescriptor` structure without `#ifdef` code pollution.
-- 🐚 **EsDOS Terminal Shell:** UNIX/DOS-like command-line interface (`ls`, `cd`, `cat`, `run`, `runbg`, `ps`, `killbg`, `wifi`, `httpget`, `temp`, etc.).
-- 📜 **EyuScript Turbo v3 Engine:**
-  - Variables, loops (`FOR/NEXT`, `WHILE/WEND`), branching (`GOTO`, `GOSUB`), drawing primitives (`RECT`, `CIRCLE`, `LINE`, `PRINT`).
-  - PSRAM-backed Shunting-Yard math engine (`SQRT`, `SIN`, `COS`, `TAN`, `ABS`, `POW`).
-  - FreeRTOS IPC queue for non-blocking background-to-foreground data transfer.
-- 🎮 **Built-in Apps & Ports:**
-  - `Doom Engine` (Integrated GPL port).
-  - `Eyuditor` Graphical text editor.
-  - `File Manager` SD card file explorer.
-  - `Audio Engine` I2S-based MP3/WAV playback support.
+| Desktop & Windowing UI | File Manager & Preview |
+| :---: | :---: |
+| ![EyudiOS Desktop](docs/photos/EyudiOS%20Main.png) | ![EyudiOS File Manager](docs/photos/EyudiOS%20FileManager.png) |
+
+| EsDOS Terminal Shell | RetroEngine (Game Boy) |
+| :---: | :---: |
+| ![EyudiOS EsDOS](docs/photos/EyudiOS%20EsDos.png) | ![EyudiOS Game Boy](docs/photos/EyudiOS%20GameBoy.png) |
 
 ---
 
-## ⚡ Quick Installation ([EyudiOS Flasher](https://github.com/6eyp6/EyudiOS-Flasher))
+## 🌟 System Capabilities & Built-In Experience
 
-If you want to install EyudiOS on your ESP32-S3 board without setting up a PlatformIO build environment:
-1. Visit the [EyudiOS Flasher Repository](https://github.com/6eyp6/EyudiOS-Flasher).
-2. Connect your ESP32-S3 board to your PC via USB.
-3. Launch EyudiOS Flasher to automatically flash pre-compiled firmware binaries and partition schemes in seconds!
+### 🖥️ Desktop, Window Manager & VGA Graphics
+- **3-Bit (8 Colors) & 8-Bit `R3G3B2` (256 Colors) VGA Output:** Drives real VGA monitors directly from the ESP32-S3 with live resolution switching (`320×200`, `320×240`, `400×300`, `640×400`, `640×480`) and PSRAM double-buffering.
+- **128-Bit Hardware SIMD Acceleration:** Uses Xtensa LX7 vector instructions for fast memory blitting, fills, and real **50% translucent window drop shadows**.
+- **Interactive Windowing GUI:** Movable windows, focus management, keyboard window snapping (`Cmd + Arrow`), custom BMP wallpapers, themes, and an on-screen virtual keyboard.
 
----
+### 🎮 Applications, Games & Multimedia
+- **🕹️ RetroEngine (Game Boy Emulator):** Plays `.gb` and `.gbc` ROMs straight from storage at 60 FPS with `.sav` save-game persistence and audio via Buzzer PWM or I2S DAC.
+- **🔥 EyeDoom:** Integrated DOOM engine (`.wad`) supporting keyboard, mouse, and console gamepads.
+- **🌐 Web Browser:** Streams HTTP/HTTPS pages in PSRAM with **TinyCSS** box/color/border styling, clickable links, browsing history, and full keyboard navigation.
+- **📁 File Manager:** Movable file explorer with PSRAM file & clipboard buffers, `Ctrl+A` / `Ctrl+Click` / `Shift` multi-selection, right-click & keyboard (`F10`/`M`) context menu, live text/BMP preview pane, `.zip` extraction, and adaptive 3-bit/8-bit colors.
+- **🎬 VideoPlayer & 🎵 Audio Engine:** Plays hardware-decoded MJPEG and RAW RGB332 videos (from SD or HTTP streams) plus MP3 files and Internet Web Radio via **I2S DAC (`MAX98357A` / `PCM5102`)**.
+- **📡 EyuMirror (PC Screen & Input Bridge):** Streams the live EyudiOS screen (`~30 FPS`) to your PC and forwards your PC's keyboard and mouse back into the OS over USB Serial or Wi-Fi TCP.
+- **🐚 EsDOS Shell & 📝 Eyuditor IDE:** UNIX/DOS-style terminal (`ls`, `cd`, `cat`, `run`, `runbg`, `ps`, `wifi`, `httpget`, `sdmode`, `vgamode`, `setpin`, `logcat`, `sysinfo`) paired with a built-in graphical code editor.
+- **🛒 EyuMarket & 📤 FTP Server:** Browse and install community scripts & libraries over Wi-Fi, or manage your SD card wirelessly from Windows Explorer / FileZilla on Port 21.
 
-## 🔌 Hardware Requirements & Pinout
+### ⚡ EyuScript Programmable Engine
+- **Two-Pass 32-Bit Bytecode Virtual Machine:** Compiles BASIC-style `.eyu` scripts into compact bytecode with 1,024 registers, a deduplicated PSRAM string pool, and pre-indexed jump tables (`GOTO`, `GOSUB`, `FOR`, `WHILE`, `FUNCTION`).
+- **Graphics, Math & Hardware Control:** Draw shapes, sprites, and text; compute trig/vector SIMD math (`SIN`, `COS`, `SQRT`, `SIMD_ADD/MUL/DOT`); and control real hardware via `GPIO`, `PWM`, `ADC`, `I2C`, `SPI`, and hardware interrupts.
+- **Dual-Core Background Execution:** Run up to 3 background scripts on Core 0 while exchanging data safely with foreground apps on Core 1 via FreeRTOS IPC queues.
+- **Included Examples:** Explore ready-to-run apps (`benchmark.eyu`, `vgamark.eyu`, `clock.eyu`, `oled_hello.eyu`, `mpu_demo.eyu`) and I2C sensor libraries (`ssd1306.eyu`, `mpu6050.eyu`) in [`eyufiles/`](eyufiles/).
 
-### Hardware:
-* **MCU:** ESP32-S3 (YD-ESP32-S3 / ESP32-S3-DevKitC-1)
-* **RAM/Flash:** 8MB / 16MB OPI PSRAM + 16MB Flash
-* **Input Devices:**
-  - USB HID Keyboard & Mouse (Native USB D+/D- or CH375 / USB Host Shield 2.0)
-  - PlayStation 2 / 3 / 4, Xbox Controllers & Bluetooth Dongles (Leonardo / Uno coprocessor)
-  - Bluetooth BLE Wireless Gamepad & Keyboard
-* **Storage:** MicroSD Card Module (SPI Mode) & CH375B USB Disk (UART)
-
-### 🔌 EyudiOS S3 Complete Pinout Table
-
-| Hardware / Unit | Pin Name / Function | ESP32-S3 GPIO Number | Description |
-| :--- | :--- | :--- | :--- |
-| **VGA Monitor Output** | Red | **GPIO 4** | VGA Analog Red Signal |
-| | Green | **GPIO 5** | VGA Analog Green Signal |
-| | Blue | **GPIO 6** | VGA Analog Blue Signal |
-| | H-Sync | **GPIO 7** | Horizontal Synchronization Signal |
-| | V-Sync | **GPIO 15** | Vertical Synchronization Signal |
-| **Micro SD Card (SPI)** | CS (Chip Select) | **GPIO 10** | SD Card Select Signal |
-| | MOSI (Data In) | **GPIO 11** | SPI Master Out Slave In |
-| | SCK (Clock) | **GPIO 12** | SPI Clock Signal |
-| | MISO (Data Out) | **GPIO 13** | SPI Master In Slave Out |
-| **CH375B Storage (UART)** | CH375B TX $\rightarrow$ ESP RX | **GPIO 1** | USB Disk Read Signal |
-| | CH375B RX $\leftarrow$ ESP TX | **GPIO 2** | USB Disk Write Signal |
-| **USB Host Keyboard/Mouse (External)** | Serial1 RX (ESP RX) | **GPIO 3** | External USB Host MCU (TX) Input (Leonardo TX1 / Pin 1) |
-| | Serial1 TX (ESP TX) | **GPIO 46** | External USB Host MCU (RX) Output (Leonardo RX1 / Pin 0) |
-| **USB Host Keyboard/Mouse (Native)** | USB D- (Data -) | **GPIO 19** | ESP32-S3 Native USB Host Signal |
-| | USB D+ (Data +) | **GPIO 20** | ESP32-S3 Native USB Host Signal |
-| **Power Management** | VBUS Enable | **GPIO 21** | 5V Power Switch for USB Port |
-| **Status LED** | NeoPixel LED | **GPIO 48** | WS2812 Addressable Status LED |
-| **Audio Unit** | PDM Audio / Buzzer | **GPIO 18** | Audio Output / Buzzer Signal |
+### 🔌 Input, Storage & System Services
+- **Multi-Layer Input:** Plug keyboards, mice, and hubs directly into the native **USB OTG** port; connect wireless **Bluetooth BLE** peripherals; or attach PS2/PS3/PS4, Xbox controllers, and USB dongles via an **Arduino Leonardo** coprocessor.
+- **Flexible Storage:** Automatic **SDMMC 1-Bit / 4-Bit** and **SPI** MicroSD support, plus simultaneous **CH375B USB Flash Drive** mounting (`/usb/`).
+- **Live Telemetry & Diagnostics:** Built-in System Dashboard, Task Manager, categorized `logcat` ring logger, UDP remote logging, and runtime hardware pin remapping without recompiling.
+- **Modular Plugin API:** Add custom C++ applications cleanly through [`app_api.h`](include/app_api.h) without modifying core OS internals.
 
 ---
 
-## 🛠️ Building & Flashing (PlatformIO)
+## 🚀 Getting Started
 
-1. Install Visual Studio Code and the [PlatformIO IDE](https://platformio.org/) extension.
-2. Clone or download the repository:
-   ```bash
-   git clone https://github.com/6eyp6/EyudiOS-ESP32-S3.git
-   ```
-3. Open the project folder in VS Code.
-4. Verify `platformio.ini` settings for your ESP32-S3 board (16MB Flash + OPI PSRAM).
-5. Click **Build & Upload** to flash your microcontroller.
+### Option 1: Flash in Seconds Without Compiling
+1. Open **[EyudiOS Flasher](https://github.com/6eyp6/EyudiOS-Flasher)** and connect your ESP32-S3 via its **`UART`** USB-C port.
+2. Flash the pre-built firmware binary directly.
+3. Follow **[Hardware & Wiring Handbook — Stage 1](docs/hardware_wiring.md)** to boot right away with a MicroSD card and EyuMirror.
+
+### Option 2: Build from Source with PlatformIO
+```bash
+git clone https://github.com/6eyp6/EyudiOS-ESP32-S3.git
+cd "EyudiOS ESP32-S3 Edition"
+pio run -t upload
+```
+> **Target Hardware:** ESP32-S3 (`16MB Flash`, `QIO + OPI PSRAM` — configured in `platformio.ini`).
 
 ---
 
-## 📚 Documentation (`docs/`)
+## 📚 Documentation & Release History (`docs/`)
 
 Language Selection: 🇬🇧 **English** | 🇹🇷 [Türkçe](README_TR.md)
 
-- 📘 **[docs/hardware_wiring.md](docs/hardware_wiring.md)** ([TR](docs/tr/hardware_wiring.md)) — **Step-by-Step Hardware & Pinout Wiring Handbook** (Minimal SD + EyuMirror → 3-Bit/8-Bit VGA DAC → USB OTG → I2S Audio → Full Expansion).
-- 📖 [docs/architecture.md](docs/architecture.md) ([TR](docs/tr/architecture.md)) — Core Architecture, Input Drivers & Task Map.
-- 🐚 [docs/esdos_reference.md](docs/esdos_reference.md) ([TR](docs/tr/esdos_reference.md)) — EsDOS Command Reference.
-- 📜 [docs/eyuscript_reference.md](docs/eyuscript_reference.md) ([TR](docs/tr/eyuscript_reference.md)) — EyuScript Language Reference.
-- ⚡ [docs/eyuscript_turbo_v3.md](docs/eyuscript_turbo_v3.md) ([TR](docs/tr/eyuscript_turbo_v3.md)) — EyuScript Turbo v3 & IPC Engine.
+### 📖 Guides & Technical References
+| Document | English | Türkçe | Description |
+| :--- | :---: | :---: | :--- |
+| **📘 Hardware & Wiring Handbook** | [hardware_wiring.md](docs/hardware_wiring.md) | [tr/hardware_wiring.md](docs/tr/hardware_wiring.md) | Progressive 6-stage wiring book: MicroSD + EyuMirror (USB & Wi-Fi TCP) → 3-Bit VGA → 8-Bit VGA DAC → USB OTG / Leonardo → I2S Audio → SDMMC 4-Bit, full GPIO table & NeoPixel LED codes. |
+| **🏛️ System Architecture** | [architecture.md](docs/architecture.md) | [tr/architecture.md](docs/tr/architecture.md) | Dual-core FreeRTOS task scheduling, PSRAM memory layout, input layers, storage drivers, and plugin architecture. |
+| **🐚 EsDOS Shell Reference** | [esdos_reference.md](docs/esdos_reference.md) | [tr/esdos_reference.md](docs/tr/esdos_reference.md) | Complete command-line reference (`ls`, `run`, `wifi`, `mirror`, `sdmode`, `vgamode`, `setpin`, `logcat`, `sysinfo`, `wad`, etc.). |
+| **📜 EyuScript Manual** | [eyuscript_reference.md](docs/eyuscript_reference.md) | [tr/eyuscript_reference.md](docs/tr/eyuscript_reference.md) | Language syntax, drawing commands, math functions, file I/O, GPIO/I2C/SPI, and code samples. |
+| **⚡ EyuScript Turbo VM** | [eyuscript_turbo_v3.md](docs/eyuscript_turbo_v3.md) | [tr/eyuscript_turbo_v3.md](docs/tr/eyuscript_turbo_v3.md) | Two-pass bytecode VM internals, PSRAM registers, SIMD operations, and background IPC queues. |
+
+### 📜 Release Notes ([CHANGELOG.md](CHANGELOG.md))
+- 🚀 **[EyudiOS Release Notes](docs/changelogs/EyudiOS/v2.5.md)** ([TR](docs/tr/changelogs/EyudiOS/v2.5.md)) · [Initial Baseline](docs/changelogs/EyudiOS/v2.0.md) ([TR](docs/tr/changelogs/EyudiOS/v2.0.md))
+- ⚡ **[EyuScript TURBO Release Notes](docs/changelogs/EyuScript/v3.5.md)** ([TR](docs/tr/changelogs/EyuScript/v3.5.md)) · [Architecture Baseline](docs/changelogs/EyuScript/v3.0.md) ([TR](docs/tr/changelogs/EyuScript/v3.0.md))
 
 ---
 
 ## 📄 License & Copyright
 
-EyudiOS ESP32-S3 Edition v2.0 is Copyright (C) 2026 **Eyüp SAĞLAM (Eyudio)** <https://github.com/6eyp6>.
-Licensed under the **GNU General Public License v3.0 with Additional Linking Exception** (GPL-3.0 with Linking Exception). See [LICENSE](LICENSE) for details.
+**EyudiOS ESP32-S3 Edition** is Copyright © 2026 **Eyüp SAĞLAM (Eyudio)** (<https://github.com/6eyp6>).  
+Licensed under the **GNU General Public License v3.0 with Additional Linking Exception** (`GPL-3.0 with Linking Exception`). See [LICENSE](LICENSE) for details.

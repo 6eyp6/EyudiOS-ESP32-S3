@@ -1,124 +1,111 @@
 <div align="center">
 
-# 🚀 EyudiOS ESP32-S3 Edition v2.0
+# 🚀 EyudiOS ESP32-S3 Edition
 
-### ESP32-S3 İçin Gelişmiş Çift Çekirdek İşletim Sistemi ve Betik Çalıştırma Ortamı
+### ESP32-S3 İçin Çift Çekirdek Masaüstü İşletim Sistemi, 256 Renk VGA Motoru & Bytecode Betik Ortamı
 
 [![Lang Türkçe](https://img.shields.io/badge/Lang-T%C3%BCrk%C3%A7e-red.svg)](README_TR.md)
 [![Lang English](https://img.shields.io/badge/Lang-English-blue.svg)](README.md)
 [![EyudiOS Flasher](https://img.shields.io/badge/Web%20Flasher-EyudiOS%20Flasher-purple.svg)](https://github.com/6eyp6/EyudiOS-Flasher)
-[![License: GPL v3 with Linking Exception](https://img.shields.io/badge/License-GPLv3%20with%20Linking%20Exception-green.svg)](LICENSE)
-[![PlatformIO](https://img.shields.io/badge/PlatformIO-ESP32--S3-orange.svg)](https://platformio.org/)
-[![Framework](https://img.shields.io/badge/Framework-Arduino%20%2F%20FreeRTOS-teal.svg)](https://www.espressif.com/)
+[![Lisans: GPL v3 with Linking Exception](https://img.shields.io/badge/Lisans-GPLv3%20with%20Linking%20Exception-teal.svg)](LICENSE)
 
----
+*Bir ESP32-S3 geliştirme kartını bağımsız 256 renkli VGA bilgisayara dönüştürün — ya da monitör ve klavye olmadan sadece 1 MicroSD modülü + **EyuMirror** ile 5 dakikada bilgisayarınızdan test edin!*
 
 </div>
 
-**EyudiOS ESP32-S3 Edition v2.0**, **Eyüp SAĞLAM (Eyudio)** tarafından geliştirilmiş, ESP32-S3 mikrodenetleyicisi üzerinde çalışmak üzere tasarlanmış, çift çekirdek FreeRTOS task yönetimi, doğrudan 400x300 VGA ekran çıktısı, çok katmanlı girdi sürücüleri, `EsDOS` komut satırı kabuğu, `EyuScript Turbo v3` betik dili motoru ve modüler uygulama kayıt yapısına (`AppRegistry`) sahip açık kaynaklı gelişmiş bir işletim sistemi çekirdeğidir.
+---
 
-> ⚡ **Kod Derlemeden Hızlı Kurulum:** EyudiOS'u bilgisayarınızda PlatformIO derleme ortamı kurmadan ESP32-S3 kartınıza yüklemek için resmi [EyudiOS Flasher](https://github.com/6eyp6/EyudiOS-Flasher) aracını kullanabilirsiniz!
+## ✨ EyudiOS Nedir?
+
+**EyudiOS**, **Eyüp SAĞLAM (Eyudio)** tarafından ESP32-S3 mikrodenetleyicisi için geliştirilmiş açık kaynaklı, çift çekirdek FreeRTOS tabanlı bir masaüstü işletim sistemidir. Tek amaçlı bir mikrodenetleyici demosundan farklı olarak; taşınabilir pencereli masaüstü arayüzü, donanım hızlandırmalı VGA grafik motoru, çift çekirdekli bytecode betik dili, dahili oyun emülatörleri, web tarayıcısı, multimedya oynatıcı ve kablolu/kablosuz PC ekran yansıtma sistemiyle eksiksiz bir bilgisayar deneyimi sunar.
+
+> [!TIP]
+> **Henüz VGA Monitörünüz veya Dirençleriniz Yok mu? 5 Dakikada Başlayın!**  
+> Sadece bir ESP32-S3 (`N8R8` veya `N16R8`) ve **1× MicroSD kart modülü (6 kablo, 0 direnç)** yeterlidir. Firmware'i yükleyin, Windows'ta [`eyu_mirror_app.bat`](eyu_mirror_app.bat) dosyasını çalıştırın (eksikse `PyQt5` ve `pyserial` otomatik kurulur) ve **USB Seri (2 Mbps)** veya **Wi-Fi TCP (`Port 8092`)** üzerinden EyudiOS masaüstünü kendi PC ekranınızdan klavye/farenizle yönetin.  
+> 👉 Adım adım kurulum için **[Donanım & Pin Bağlantı Rehberi — Seviye 1](docs/tr/hardware_wiring.md)**.
 
 ---
 
-## 🌟 Öne Çıkan Özellikler (v2.0)
+## 📸 Ekran Görüntüleri
 
-- 🖥️ **VGA & Ekran Sürücüsü:** Bitluni VGA kütüphanesi entegrasyonu ile 400x300 çözünürlükte double-buffered grafik arayüzü.
-- ⌨️ **Çok Katmanlı Girdi (Input) Mimarisi:**
-  - **Yerleşik USB OTG Host:** USB D+/D- pinlerinden doğrudan HID Klavye & Fare.
-  - **CH375 / Coprocessor USB Host (UART):** Arduino (Leonardo/Uno) coprocessor üzerinden klavye, fare, PS2/3/4 ve Xbox kumanda desteği.
-  - **NimBLE Bluetooth (BLE):** Kablosuz BLE Gamepad ve klavye desteği.
-  - **Grafik Sanal Ekran Klavyesi (VKB):** Fare/dokunmatik destekli ekran klavyesi.
-  - **GPIO ISR Köprüsü:** FreeRTOS ISR donanımsal kesme butonları.
-- ⚡ **Çift Çekirdek Concurrency (FreeRTOS):**
-  - **Core 1:** Ön plan UI, pencereler, masaüstü çizim döngüsü ve ön plan betik yürütme.
-  - **Core 0:** Arka plan betik iş parçacıkları (`bgScriptTask[0..2]`), FreeRTOS IPC mesaj kuyruğu ve non-blocking I/O.
-- 🧩 **Temiz Modüler Uygulama Yapısı (`AppRegistry`):**
-  - Sistem uygulamaları (`FileManager`, `Eyuditor`, `EsDOS`, `Doom`, `Settings` vb.) `AppDescriptor` yapısı ile sisteme bağlanır. `#ifdef` kod kirliliği barındırmaz.
-- 🐚 **EsDOS Terminal Kabuğu:** UNIX/DOS benzeri komut satırı arayüzü (`ls`, `cd`, `cat`, `run`, `runbg`, `ps`, `killbg`, `wifi`, `httpget`, `temp` vb.).
-- 📜 **EyuScript Turbo v3 Motoru:**
-  - Değişkenler, döngüler (`FOR/NEXT`, `WHILE/WEND`), dallanmalar (`GOTO`, `GOSUB`), ekran çizim komutları (`RECT`, `CIRCLE`, `LINE`, `PRINT`).
-  - PSRAM tabanlı Shunting-Yard matematik motoru (`SQRT`, `SIN`, `COS`, `TAN`, `ABS`, `POW`).
-  - Arka plan iş yükleri için FreeRTOS tabanlı IPC ile ana ekrana non-blocking veri aktarımı.
-- 🎮 **Dahili Portlar & Uygulamalar:**
-  - `Doom Engine` (GPLv2/v3 entegre port).
-  - `Eyuditor` Grafik metin editörü.
-  - `File Manager` Dosya yöneticisi & SD kart tarayıcısı.
-  - `Audio Engine` I2S tabanlı MP3/WAV ses ve müzik çalma desteği.
+| Masaüstü & Pencere Arayüzü | Dosya Yöneticisi & Önizleme |
+| :---: | :---: |
+| ![EyudiOS Masaüstü](docs/photos/EyudiOS%20Main.png) | ![EyudiOS File Manager](docs/photos/EyudiOS%20FileManager.png) |
+
+| EsDOS Terminal Kabuğu | RetroEngine (Game Boy) |
+| :---: | :---: |
+| ![EyudiOS EsDOS](docs/photos/EyudiOS%20EsDos.png) | ![EyudiOS Game Boy](docs/photos/EyudiOS%20GameBoy.png) |
 
 ---
 
-## ⚡ Hızlı Kurulum ([EyudiOS Flasher](https://github.com/6eyp6/EyudiOS-Flasher))
+## 🌟 Sistem Özellikleri ve Dahili Deneyim
 
-PlatformIO veya kod derleme ile uğraşmadan EyudiOS'u yüklemek isterseniz:
-1. [EyudiOS Flasher Reposunu](https://github.com/6eyp6/EyudiOS-Flasher) ziyaret edin.
-2. ESP32-S3 kartınızı USB ile bilgisayarınıza bağlayın.
-3. EyudiOS Flasher uygulamasını çalıştırarak hazır derlenmiş firmware ve partition şemalarını saniyeler içinde yükleyin!
+### 🖥️ Masaüstü, Pencere Yöneticisi & VGA Grafik Motoru
+- **3-Bit (8 Renk) & 8-Bit `R3G3B2` (256 Renk) VGA Çıkışı:** ESP32-S3 üzerinden doğrudan gerçek VGA monitörlere görüntü verir; canlı çözünürlük değişimi (`320×200`, `320×240`, `400×300`, `640×400`, `640×480`) ve PSRAM çift tamponlama (double-buffering) sunar.
+- **128-Bit Donanımsal SIMD Hızlandırma:** Xtensa LX7 vektör komutlarıyla hızlı bellek kopyalama, blok doldurma ve gerçek **%50 saydam pencere gölgeleri** oluşturur.
+- **Etkileşimli Pencere Arayüzü:** Taşınabilir pencereler, odak yönetimi, klavyeyle pencere yaslama (`Cmd + Ok`), özel BMP duvar kağıtları, temalar ve ekran üstü sanal klavye içerir.
 
----
+### 🎮 Uygulamalar, Oyunlar & Multimedya
+- **🕹️ RetroEngine (Game Boy Emülatörü):** `.gb` ve `.gbc` ROM'larını doğrudan depolama biriminden 60 FPS hızında çalıştırır; `.sav` kayıt desteği ve Buzzer PWM veya I2S DAC ses çıkışı sunar.
+- **🔥 EyeDoom:** Klavye, fare ve oyun kolu destekli dahili DOOM (`.wad`) motoru.
+- **🌐 Web Tarayıcı:** PSRAM tabanlı HTTP/HTTPS akışı, **TinyCSS** kutu/renk/kenarlık düzeni, tıklanabilir linkler, gezinme geçmişi ve tam klavye kontrolü sunar.
+- **📁 Dosya Yöneticisi (File Manager):** PSRAM dosya ve pano tamponlu taşınabilir pencere, `Ctrl+A` / `Ctrl+Tık` / `Shift` çoklu seçim, sağ tık & klavye (`F10`/`M`) menüsü, canlı metin/BMP önizleme paneli, `.zip` açıcı ve 3/8-bit uyarlamalı renk paleti içerir.
+- **🎬 Video Oynatıcı & 🎵 Ses Motoru:** Donanım çözücülü MJPEG ve RAW RGB332 videoları (SD kart veya HTTP akışından) oynatır; **I2S DAC (`MAX98357A` / `PCM5102`)** üzerinden MP3 müzik ve internet radyosu çalar.
+- **📡 EyuMirror (PC Ekran & Kontrol Köprüsü):** EyudiOS ekranını (`~30 FPS`) canlı olarak PC'ye aktarır ve PC klavye/faresini USB Seri veya Wi-Fi TCP üzerinden doğrudan sisteme iletir.
+- **🐚 EsDOS Kabuğu & 📝 Eyuditor IDE:** UNIX/DOS tarzı terminal (`ls`, `cd`, `cat`, `run`, `runbg`, `ps`, `wifi`, `httpget`, `sdmode`, `vgamode`, `setpin`, `logcat`, `sysinfo`) ve dahili grafik kod editörü sunar.
+- **🛒 EyuMarket & 📤 FTP Sunucusu:** Wi-Fi üzerinden hazır betik ve kütüphaneleri tek tıkla indirin veya Windows Dosya Gezgini / FileZilla ile Port 21'den SD karta kablosuz erişin.
 
-## 🔌 Donanım Gereksinimleri & Pin Eşleşmesi
+### ⚡ EyuScript Programlanabilir Motoru
+- **İki Geçişli 32-Bit Bytecode Sanal Makinesi:** BASIC sözdizimindeki `.eyu` betiklerini 1.024 register, tekilleştirilmiş PSRAM string havuzu ve önceden indekslenmiş atlama tablolarıyla (`GOTO`, `GOSUB`, `FOR`, `WHILE`, `FUNCTION`) yüksek hızlı bytecode'a derler.
+- **Grafik, Matematik & Donanım Kontrolü:** Şekiller, sprite'lar ve metinler çizer; trigonometrik ve vektörel SIMD hesaplamaları (`SIN`, `COS`, `SQRT`, `SIMD_ADD/MUL/DOT`) yapar; `GPIO`, `PWM`, `ADC`, `I2C`, `SPI` ve donanımsal kesmelerle gerçek dünyayı yönetir.
+- **Çift Çekirdek Arka Plan Yürütme:** Core 0 üzerinde 3 adede kadar arka plan betiği çalıştırır ve Core 1'deki ön plan uygulamalarıyla FreeRTOS IPC kuyrukları üzerinden güvenli veri alışverişi yapar.
+- **Hazır Örnekler:** [`eyufiles/`](eyufiles/) klasöründe hazır uygulamalar (`benchmark.eyu`, `vgamark.eyu`, `clock.eyu`, `oled_hello.eyu`, `mpu_demo.eyu`) ve I2C sensör kütüphaneleri (`ssd1306.eyu`, `mpu6050.eyu`) bulunur.
 
-### Donanım:
-* **MCU:** ESP32-S3 (YD-ESP32-S3 / ESP32-S3-DevKitC-1)
-* **RAM/Flash:** Minimum 8MB / 16MB OPI PSRAM + 16MB Flash
-* **Girdi Cihazları:**
-  - USB HID Klavye ve Fare (Yerleşik USB D+/D- veya CH375 / USB Host Shield 2.0)
-  - PlayStation 2 / 3 / 4, Xbox Kumandaları & Bluetooth Dongle (Leonardo / Uno Coprocessor)
-  - Bluetooth BLE Kablosuz Oyun Kolu & Klavye
-* **Depolama:** MicroSD Kart Modülü (SPI Modu) & CH375B USB Disk (UART)
-
-### 🔌 EyudiOS S3 Tam Pin Bağlantı Listesi
-
-| Donanım / Birim | Pin Adı / İşlevi | ESP32-S3 GPIO Numarası | Açıklama |
-| :--- | :--- | :--- | :--- |
-| **VGA Monitör Çıkışı** | Red (Kırmızı) | **GPIO 4** | VGA Analog Kırmızı Sinyali |
-| | Green (Yeşil) | **GPIO 5** | VGA Analog Yeşil Sinyali |
-| | Blue (Mavi) | **GPIO 6** | VGA Analog Mavi Sinyali |
-| | H-Sync | **GPIO 7** | Yatay Senkronizasyon Sinyali |
-| | V-Sync | **GPIO 15** | Dikey Senkronizasyon Sinyali |
-| **Micro SD Kart (SPI)** | CS (Chip Select) | **GPIO 10** | SD Kart Seçim Sinyali |
-| | MOSI (Data In) | **GPIO 11** | SPI Master Out Slave In |
-| | SCK (Saat/Clock) | **GPIO 12** | SPI Saat Sinyali |
-| | MISO (Data Out) | **GPIO 13** | SPI Master In Slave Out |
-| **CH375B Depolama (UART)** | CH375B TX $\rightarrow$ ESP RX | **GPIO 1** | USB Disk Dosya Okuma |
-| | CH375B RX $\leftarrow$ ESP TX | **GPIO 2** | USB Disk Dosya Yazma |
-| **USB Host Klavye/Mouse (Harici)** | Serial1 RX (ESP RX) | **GPIO 3** | Harici USB Host MCU (TX) Girişi (Leonardo TX1 / Pin 1) |
-| | Serial1 TX (ESP TX) | **GPIO 46** | Harici USB Host MCU (RX) Çıkışı (Leonardo RX1 / Pin 0) |
-| **USB Host Klavye/Mouse (Native)** | USB D- (Data -) | **GPIO 19** | ESP32-S3 Dahili USB Host Sinyali |
-| | USB D+ (Data +) | **GPIO 20** | ESP32-S3 Dahili USB Host Sinyali |
-| **Güç Yönetimi** | VBUS Enable | **GPIO 21** | USB Portuna 5V Güç Sağlama Anahtarı |
-| **Durum LED** | NeoPixel LED | **GPIO 48** | WS2812 Adreslenebilir Durum LED'i |
-| **Ses Birimi** | PDM Audio / Buzzer | **GPIO 18** | Ses Çıkışı (Buzör Sinyali) |
+### 🔌 Girdi, Depolama & Sistem Servisleri
+- **Çok Katmanlı Girdi:** Dahili **USB OTG** portuna doğrudan klavye, fare ve USB hub bağlayın; kablosuz **Bluetooth BLE** cihazları eşleştirin veya **Arduino Leonardo** yardımcı işlemcisi üzerinden PS2/PS3/PS4, Xbox kumandaları ve USB dongle'ları kullanın.
+- **Esnek Depolama:** MicroSD kartlar için otomatik **SDMMC 1-Bit / 4-Bit** ve **SPI** desteği ile eşzamanlı **CH375B USB Flash Bellek** (`/usb/`) bağlama yeteneği.
+- **Canlı Telemetri & Tanılama:** Dahili Sistem Paneli, Görev Yöneticisi, kategorize `logcat` ring log servisi, UDP uzaktan loglama ve yeniden derlemeden canlı pin/mod değiştirme imkanı.
+- **Modüler Eklenti API'si:** Çekirdek koduna dokunmadan [`app_api.h`](include/app_api.h) arayüzüyle kendi C++ uygulamalarınızı sisteme entegre edebilirsiniz.
 
 ---
 
-## 🛠️ Kurulum & Derleme (PlatformIO)
+## 🚀 Hızlı Başlangıç
 
-1. Visual Studio Code ve [PlatformIO IDE](https://platformio.org/) eklentisini yükleyin.
-2. Projeyi klonlayın veya indirin:
-   ```bash
-   git clone https://github.com/6eyp6/EyudiOS-ESP32-S3.git
-   ```
-3. VS Code içinden projeyi açın.
-4. `platformio.ini` dosyasının kartınıza (16MB Flash + OPI PSRAM) uygun olduğunu doğrulayın.
-5. **Build & Upload** butonuna basarak kartınıza yükleyin.
+### Yöntem 1: Kod Derlemeden Saniyeler İçinde Yükleyin
+1. **[EyudiOS Flasher](https://github.com/6eyp6/EyudiOS-Flasher)** aracını açın ve ESP32-S3 kartınızı **`UART`** USB-C portundan bağlayın.
+2. Hazır derlenmiş firmware dosyasını doğrudan karta yazdırın.
+3. Sadece bir MicroSD kart ve EyuMirror ile açmak için **[Donanım & Pin Bağlantı Rehberi — Seviye 1](docs/tr/hardware_wiring.md)** adımlarını izleyin.
+
+### Yöntem 2: PlatformIO ile Kaynak Koddan Derleme
+```bash
+git clone https://github.com/6eyp6/EyudiOS-ESP32-S3.git
+cd "EyudiOS ESP32-S3 Edition"
+pio run -t upload
+```
+> **Hedef Donanım:** ESP32-S3 (`16MB Flash`, `QIO + OPI PSRAM` — `platformio.ini` içinde yapılandırılmıştır).
 
 ---
 
-## 📚 Dokümantasyon (`docs/`)
+## 📚 Dokümantasyon & Sürüm Geçmişi (`docs/`)
 
 Dil Seçimi: 🇹🇷 **Türkçe** | 🇬🇧 [English](README.md)
 
-- 📘 **[docs/tr/hardware_wiring.md](docs/tr/hardware_wiring.md)** ([EN](docs/hardware_wiring.md)) — **Adım Adım Donanım & Pin Bağlantı Rehberi** (Sadece SD + EyuMirror → 3-Bit/8-Bit VGA DAC → USB OTG → I2S Ses → Tam Genişletme).
-- 📖 [docs/tr/architecture.md](docs/tr/architecture.md) ([EN](docs/architecture.md)) — Çekirdek Mimarisi & Girdi Sürücüleri.
-- 🐚 [docs/tr/esdos_reference.md](docs/tr/esdos_reference.md) ([EN](docs/esdos_reference.md)) — EsDOS Kabuk Referansı.
-- 📜 [docs/tr/eyuscript_reference.md](docs/tr/eyuscript_reference.md) ([EN](docs/eyuscript_reference.md)) — EyuScript Dil Kılavuzu.
-- ⚡ [docs/tr/eyuscript_turbo_v3.md](docs/tr/eyuscript_turbo_v3.md) ([EN](docs/eyuscript_turbo_v3.md)) — EyuScript Turbo v3 & IPC Motoru.
+### 📖 Kılavuzlar & Teknik Referanslar
+| Doküman | Türkçe | English | İçerik |
+| :--- | :---: | :---: | :--- |
+| **📘 Donanım & Pin Bağlantı Rehberi** | [tr/hardware_wiring.md](docs/tr/hardware_wiring.md) | [hardware_wiring.md](docs/hardware_wiring.md) | 6 kademeli kurulum kitabı: MicroSD + EyuMirror (USB & Wi-Fi TCP) → 3-Bit VGA → 8-Bit VGA DAC → USB OTG / Leonardo → I2S Ses → SDMMC 4-Bit, tam GPIO tablosu & NeoPixel LED kodları. |
+| **🏛️ Sistem Mimarisi** | [tr/architecture.md](docs/tr/architecture.md) | [architecture.md](docs/architecture.md) | Çift çekirdek FreeRTOS görev dağılımı, PSRAM bellek düzeni, girdi katmanları, depolama sürücüleri ve eklenti mimarisi. |
+| **🐚 EsDOS Kabuk Rehberi** | [tr/esdos_reference.md](docs/tr/esdos_reference.md) | [esdos_reference.md](docs/esdos_reference.md) | Tüm komut satırı referansı (`ls`, `run`, `wifi`, `mirror`, `sdmode`, `vgamode`, `setpin`, `logcat`, `sysinfo`, `wad` vb.). |
+| **📜 EyuScript Dil Kılavuzu** | [tr/eyuscript_reference.md](docs/tr/eyuscript_reference.md) | [eyuscript_reference.md](docs/eyuscript_reference.md) | Dil sözdizimi, çizim komutları, matematik fonksiyonları, dosya I/O, GPIO/I2C/SPI ve örnekler. |
+| **⚡ EyuScript Turbo VM** | [tr/eyuscript_turbo_v3.md](docs/tr/eyuscript_turbo_v3.md) | [eyuscript_turbo_v3.md](docs/eyuscript_turbo_v3.md) | İki geçişli bytecode VM iç yapısı, PSRAM register'ları, SIMD işlemleri ve arka plan IPC kuyrukları. |
+
+### 📜 Sürüm Notları ([CHANGELOG.md](CHANGELOG.md))
+- 🚀 **[EyudiOS Sürüm Notları](docs/tr/changelogs/EyudiOS/v2.5.md)** ([EN](docs/changelogs/EyudiOS/v2.5.md)) · [İlk Temel Sürüm](docs/tr/changelogs/EyudiOS/v2.0.md) ([EN](docs/changelogs/EyudiOS/v2.0.md))
+- ⚡ **[EyuScript TURBO Sürüm Notları](docs/tr/changelogs/EyuScript/v3.5.md)** ([EN](docs/changelogs/EyuScript/v3.5.md)) · [Mimari Temeli](docs/tr/changelogs/EyuScript/v3.0.md) ([EN](docs/changelogs/EyuScript/v3.0.md))
 
 ---
 
 ## 📄 Lisans & Telif Hakkı
 
-EyudiOS ESP32-S3 Edition v2.0 Telif Hakkı (C) 2026 **Eyüp SAĞLAM (Eyudio)** <https://github.com/6eyp6>.
-**Özel Bağlama İstisnası İçeren GNU General Public License v3.0** (GPL-3.0 with Linking Exception) altında lisanslanmıştır. Detaylar için [LICENSE](LICENSE) dosyasına bakabilirsiniz.
+**EyudiOS ESP32-S3 Edition** Telif Hakkı © 2026 **Eyüp SAĞLAM (Eyudio)** (<https://github.com/6eyp6>).  
+**Özel Bağlama İstisnası İçeren GNU General Public License v3.0** (`GPL-3.0 with Linking Exception`) altında lisanslanmıştır. Detaylar için [LICENSE](LICENSE) dosyasına bakabilirsiniz.
